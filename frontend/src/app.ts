@@ -9,7 +9,7 @@ import { ApiClient } from "./api.js";
 import { h, replaceChildren, setupSplitter, watchDoubleClicks } from "./dom.js";
 import { findSession, hasShell } from "./session.js";
 import { Store } from "./store.js";
-import { setUiLogSink } from "./uilog.js";
+import { setUiLogSink, uiLog } from "./uilog.js";
 import { initialState, isActive, repoBusy, type BranchSel, type Dialog, type FileSel, type State, type View } from "./state.js";
 import { renderOps, renderToolbar } from "./views/toolbar.js";
 import { markSelectedBranch, renderSeg, renderTree } from "./views/sidebar.js";
@@ -42,6 +42,70 @@ function refsKey(r: RepoRefs | RepoStatus): string {
   return JSON.stringify(rest);
 }
 
+/** What a reload of the page keeps (App.onShellLost). */
+interface Draft {
+  repoId: string | null;
+  view: View;
+  subject: string;
+  desc: string;
+}
+
+const DRAFT_KEY = "uni-git.draft";
+const RELOADED_KEY = "uni-git.reloadedAt";
+/** Automatic reloads (App.onShellLost) at most this often: a link that keeps dropping must not make the page flicker. */
+const RELOAD_SPACING_MS = 30000;
+
+/**
+ * The backend can vanish between being found and answering (a sleep at the wrong moment): a failed first call waits
+ * for the connection, which restores it, and tries again.
+ */
+async function firstConfig(api: ApiClient): Promise<AppConfig> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await api.call("/config", {});
+    } catch (e) {
+      if (attempt >= 2) throw e;
+      await new Promise((r) => window.setTimeout(r, 1000));
+    }
+  }
+}
+
+function lastReload(): number {
+  try {
+    return Number(sessionStorage.getItem(RELOADED_KEY)) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+function saveDraft(d: Draft): void {
+  try {
+    sessionStorage.setItem(DRAFT_KEY, JSON.stringify(d));
+  } catch {
+    /* storage unavailable: the reload loses the draft */
+  }
+}
+
+function takeDraft(): Draft | null {
+  try {
+    const raw = sessionStorage.getItem(DRAFT_KEY);
+    sessionStorage.removeItem(DRAFT_KEY);
+    return raw ? (JSON.parse(raw) as Draft) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The shell still serves the page's files, so a reload has something to load. */
+async function shellServerAnswers(): Promise<boolean> {
+  try {
+    const r = await fetch(new URL("js/neutralino.js", location.href), { method: "HEAD", cache: "no-store", signal: AbortSignal.timeout(2000) });
+    return r.ok;
+  } catch {
+    return false;
+  }
+}
+
 export class App {
   readonly store = new Store<State>(initialState());
   api: ApiClient | null = null;
@@ -68,6 +132,11 @@ export class App {
   private opsTimer: number | null = null;
   private refreshTimer: number | null = null;
   private toastSeq = 0;
+  /** Set when the window is closing: nothing is restored after that. */
+  private closing = false;
+  private reloading = false;
+  /** pid of the backend that said hello last: another one means it was replaced */
+  private backendPid: number | null = null;
 
   constructor(private readonly root: HTMLElement) {
     this.changes = new ChangesView(this);
@@ -112,14 +181,16 @@ export class App {
       const api = new ApiClient(session, hasShell() && typeof NL_PID === "number" ? NL_PID : null);
       this.api = api;
       setUiLogSink((line) => api.log(line));
-      api.connectEvents(
-        (e) => this.onEvent(e),
-        (connected) => {
-          this.store.set({ connected });
+      api.connectEvents({
+        onEvent: (e) => this.onEvent(e),
+        onState: (link) => {
+          const connected = link === "connected";
+          this.store.set({ connected, link });
           if (connected && this.state.boot === "ready") this.scheduleRefresh();
         },
-      );
-      const config = await api.call("/config", {});
+        onShellLost: () => void this.onShellLost(),
+      });
+      const config = await firstConfig(api);
       applyTheme(config.settings.theme);
       // the remembered layout is applied once: afterwards it only changes from this window
       const ui = config.settings.ui ?? {};
@@ -129,20 +200,87 @@ export class App {
       this.store.set({ config, boot: "ready" });
       void api.call("/askpass/pending", {}).then(({ requests }) => requests.forEach((r) => this.onAskpass(r))).catch(() => {});
       void api.call("/update/status", {}).then((update) => this.store.set({ update })).catch(() => {});
-      const first = config.lastRepoId && config.repos.some((r) => r.id === config.lastRepoId) ? config.lastRepoId : config.repos[0]?.id ?? null;
+      const draft = takeDraft();
+      const known = (id: string | null | undefined): id is string => Boolean(id) && config.repos.some((r) => r.id === id);
+      const first = known(draft?.repoId) ? draft.repoId : known(config.lastRepoId) ? config.lastRepoId : (config.repos[0]?.id ?? null);
+      if (draft) this.setView(draft.view);
       if (first) await this.selectRepo(first);
       else this.setTitle(null);
+      if (draft && draft.repoId === first) this.changes.restoreDraft(draft);
     } catch (e) {
       this.store.set({ boot: "failed", bootMessage: (e as Error).message });
+    }
+  }
+
+  /** The close button: stop the backend, nothing reconnects or restarts from here on. */
+  onWindowClose(): void {
+    this.closing = true;
+    this.api?.shutdown();
+  }
+
+  /**
+   * The page's link to the shell is gone. neutralino.js never reconnects it, and without it native calls wait forever
+   * (Open, folder dialogs, the update restart) and a stopped backend cannot be started again. A reload connects the
+   * page anew (the access token is kept in sessionStorage); the commit message, repository and view survive it.
+   */
+  async onShellLost(): Promise<void> {
+    if (this.closing || this.reloading || this.state.restarting || !hasShell()) return;
+    this.reloading = true;
+    // The shell may be exiting (the window is closing): then there is nothing to reload into.
+    const wait = Math.max(1000, lastReload() + RELOAD_SPACING_MS - Date.now());
+    await new Promise((r) => window.setTimeout(r, wait));
+    if (this.closing || !(await shellServerAnswers())) {
+      this.reloading = false;
+      return;
+    }
+    uiLog("reloading the page to reconnect it to the shell");
+    saveDraft({ repoId: this.state.repoId, view: this.state.view, ...this.changes.draft() });
+    try {
+      sessionStorage.setItem(RELOADED_KEY, String(Date.now()));
+    } catch {
+      /* storage unavailable: no spacing */
+    }
+    location.reload();
+  }
+
+  /**
+   * A new backend took over (the old one stopped and the connection restarted one): fetch everything again, and say
+   * so if operations were running in the old one.
+   */
+  private async resync(lostJobs: number): Promise<void> {
+    const api = this.api;
+    if (!api) return;
+    if (lostJobs) {
+      const what = lostJobs === 1 ? "An operation that was running" : `${lostJobs} operations that were running`;
+      this.toast(`uni-git restarted its backend. ${what} stopped: check the repository before running it again.`, "error");
+    }
+    // prompts of the old backend cannot be answered any more; the new one has none yet
+    const d = this.state.dialog;
+    this.store.set({ askpass: [], ...(d?.kind === "askpass" ? { dialog: null } : {}) });
+    try {
+      const config = await api.call("/config", {});
+      applyTheme(config.settings.theme);
+      this.store.set({ config });
+      void api.call("/update/status", {}).then((update) => this.store.set({ update })).catch(() => {});
+      // the selection starts the backend's watcher of the repository
+      if (this.state.repoId) void api.call("/config/select", { repoId: this.state.repoId }).catch(() => {});
+      this.scheduleRefresh();
+    } catch {
+      /* the connection is being restored again: it calls back on the next hello */
     }
   }
 
   private onEvent(e: ServerEvent): void {
     const s = this.state;
     switch (e.type) {
-      case "hello":
+      case "hello": {
+        const replaced = this.backendPid !== null && e.pid !== this.backendPid;
+        this.backendPid = e.pid;
+        const lost = replaced ? s.jobs.filter(isActive).length : 0;
         this.store.set({ jobs: e.jobs });
+        if (replaced) void this.resync(lost);
         break;
+      }
       case "job": {
         const jobs = s.jobs.filter((j) => j.id !== e.job.id);
         jobs.push(e.job);
@@ -1785,7 +1923,7 @@ export class App {
     const busy = this.isBusy();
     const busyChanged = busy !== this.renderedBusy;
     this.renderedBusy = busy;
-    if (busyChanged || any("boot", "bootMessage", "config", "repoId", "status", "template", "connected", "stale", "view")) {
+    if (busyChanged || any("boot", "bootMessage", "config", "repoId", "status", "template", "connected", "link", "stale", "view")) {
       replaceChildren(this.elToolbar, renderToolbar(this));
     }
     const u = s.update;

@@ -176,6 +176,7 @@ body.resizing-v, body.resizing-v * { cursor: row-resize !important; user-select:
 .ref { flex: none; display: inline-block; padding: 0 6px; border: 1px solid var(--line); border-radius: 3px; font: 10.5px/16px var(--mono); color: var(--ink-2); white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
 .ref.head { border-color: var(--accent-line); color: var(--accent); }
 .ref.bad { border-color: var(--bad); color: var(--bad); }
+.ref.link { cursor: pointer; }
 .ref.tag { border-style: dashed; }
 
 /* diff */

@@ -21,19 +21,49 @@ const bundleDir = dirname(fileURLToPath(import.meta.url));
 const appDir = resolve(bundleDir, "../..");
 
 let logFile: string | null = null;
+/**
+ * Started by the window as a replacement (--shell-pid): the shell turns this process's stdout into spawnedProcess
+ * events for the page and for every extension, this one included, so console output would echo back without end.
+ */
+const startedByWindow = process.argv.some((a) => a === "--shell-pid" || a.startsWith("--shell-pid="));
 
-/** Console and data/logs/backend.log (the shell swallows the extension's stdout). */
+/**
+ * data/logs/backend.log, then the console (the shell swallows the extension's stdout). The file goes first: a console
+ * write that blocks or fails must not cost the line that explains it.
+ */
 function log(msg: string): void {
-  const line = `${new Date().toISOString()} ${msg}`;
-  console.log(`[${APP_NAME} backend] ${msg}`);
   if (logFile) {
     try {
-      appendFileSync(logFile, line + "\n");
+      appendFileSync(logFile, `${new Date().toISOString()} ${msg}\n`);
     } catch {
       /* logging is best effort */
     }
   }
+  if (startedByWindow) return;
+  try {
+    console.log(`[${APP_NAME} backend] ${msg}`);
+  } catch {
+    /* no console */
+  }
 }
+
+function describeError(e: unknown): string {
+  return e instanceof Error ? (e.stack ?? `${e.name}: ${e.message}`) : String(e);
+}
+
+function formatGap(ms: number): string {
+  const s = Math.round(ms / 1000);
+  if (s < 120) return `${s} s`;
+  if (s < 7200) return `${Math.round(s / 60)} min`;
+  return `${(s / 3600).toFixed(1)} h`;
+}
+
+/** How often the pause detector ticks, and the gap that counts as "the process did not run". */
+const TICK_MS = 5000;
+const PAUSE_LOG_MS = 30000;
+/** A backend the window started as a replacement exits if no window connects to it within this time. */
+const REPLACEMENT_CLIENT_WAIT_MS = 60000;
+const MAX_STRAY_ERRORS = 50;
 
 function openLog(dataDir: string): void {
   try {
@@ -183,7 +213,11 @@ async function main(): Promise<void> {
     void (shell?.shellExit() ?? Promise.resolve()).finally(() => setTimeout(() => process.exit(0), 50).unref());
   };
 
-  let shellPid: number | null = null;
+  // The window starts a replacement itself when its backend is gone (see frontend/src/api.ts): it passes the shell's
+  // pid so this process exits with the shell even if no window ever connects to it.
+  const argShellPid = Number(argValue("--shell-pid")) || null;
+  const replacing = Number(argValue("--replacing")) || null;
+  let shellPid: number | null = argShellPid;
   const backend = new Backend({
     dataDir,
     appDir,
@@ -204,12 +238,37 @@ async function main(): Promise<void> {
   const session: SessionInfo = { apiVersion: API_VERSION, port, token, pid: process.pid, startedAt };
   writeFileSync(sessionFile, JSON.stringify(session), "utf8");
   log(`${APP_NAME} ${APP_VERSION} listening on 127.0.0.1:${port}, data in ${dataDir}, ${Date.now() - startedAt} ms after start`);
+  if (argShellPid !== null) {
+    log(
+      `started by the window (shell ${argShellPid})${replacing ? ` in place of backend ${replacing}, which stopped answering` : ""}`,
+    );
+    setTimeout(() => {
+      if (!backend.hadClient) shutdown(`no window connected within ${REPLACEMENT_CLIENT_WAIT_MS / 1000} s`);
+    }, REPLACEMENT_CLIENT_WAIT_MS).unref();
+  }
 
   process.on("SIGINT", () => shutdown("SIGINT"));
   process.on("SIGTERM", () => shutdown("SIGTERM"));
-  process.on("uncaughtException", (e) => {
-    console.error(e);
-  });
+  // Keep serving after a stray error, but leave a trace: the window can only report "offline". The first few only:
+  // the log is trimmed at start, and an error in a loop must not fill the disk meanwhile.
+  let strayErrors = 0;
+  const stray = (kind: string, e: unknown) => {
+    if (++strayErrors <= MAX_STRAY_ERRORS) log(`${kind}: ${describeError(e)}`);
+    else if (strayErrors === MAX_STRAY_ERRORS + 1) log(`more uncaught errors follow; not logged`);
+  };
+  process.on("uncaughtException", (e) => stray("uncaught exception", e));
+  process.on("unhandledRejection", (e) => stray("unhandled rejection", e));
+  process.on("exit", (code) => log(`process exits with code ${code}`));
+
+  // A long gap between ticks means this process did not run: the computer slept, or the event loop was blocked.
+  // Logged so backend.log shows whether a backend lived through a sleep.
+  let lastTick = Date.now();
+  setInterval(() => {
+    const now = Date.now();
+    const gap = now - lastTick;
+    lastTick = now;
+    if (gap > PAUSE_LOG_MS) log(`running again after a ${formatGap(gap)} pause (system sleep or a blocked event loop)`);
+  }, TICK_MS).unref();
 
   // Watchdogs. The shell's own pid comes from the UI (NL_PID) because on Windows our parent is the cmd.exe
   // wrapper, which outlives the shell. Poll it often: the backend must not outlive the window noticeably.

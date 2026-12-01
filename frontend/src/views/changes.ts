@@ -89,6 +89,18 @@ export class ChangesView {
     this.subject.focus();
   }
 
+  /** The commit message being typed, kept across a page reload (App.onShellLost). */
+  draft(): { subject: string; desc: string } {
+    return { subject: this.subject.value, desc: this.desc.value };
+  }
+
+  restoreDraft(d: { subject?: string; desc?: string }): void {
+    if (!d.subject && !d.desc) return;
+    this.subject.value = d.subject ?? "";
+    this.desc.value = d.desc ?? "";
+    this.updateButtons();
+  }
+
   clearForm(): void {
     this.subject.value = "";
     this.desc.value = "";

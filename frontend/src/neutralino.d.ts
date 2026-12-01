@@ -6,3 +6,6 @@ declare const Neutralino: typeof import("@neutralinojs/lib");
 declare const NL_PATH: string | undefined;
 declare const NL_OS: string | undefined;
 declare const NL_PID: number | undefined;
+declare const NL_PORT: number | undefined;
+/** false when the shell runs with --enable-extensions=false (npm run dev: the backend runs under tsx watch) */
+declare const NL_EXTENABLED: boolean | undefined;

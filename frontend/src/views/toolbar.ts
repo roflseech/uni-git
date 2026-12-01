@@ -89,7 +89,17 @@ export function renderToolbar(app: App): HTMLElement[] {
           h(
             "div",
             { class: "branch", title: repo?.path ?? "" },
-            !s.connected && ready ? h("span", { class: "ref bad", title: "Backend connection lost, reconnecting…" }, "offline") : null,
+            !s.connected && ready
+              ? h(
+                  "span",
+                  {
+                    class: "ref bad link",
+                    title: "The backend is not answering. uni-git reconnects, or starts a new backend, on its own. Click to retry now.",
+                    onclick: () => app.api?.retryNow(),
+                  },
+                  s.link === "restarting" ? "restarting backend…" : "reconnecting…",
+                )
+              : null,
             s.stale && hasRepo ? h("span", { class: "ref", title: "Data may be stale" }, "…") : null,
             st ? h("span", { class: "ref head" }, "HEAD") : null,
             h("span", { class: "name" }, hasRepo ? branchName : ready ? "no repository" : ""),

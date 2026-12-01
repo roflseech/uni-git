@@ -1,3 +1,4 @@
+import type { LinkState } from "./api.js";
 import type {
   AppConfig,
   AskpassRequest,
@@ -126,6 +127,8 @@ export interface State {
   boot: "starting" | "ready" | "failed";
   bootMessage: string;
   connected: boolean;
+  /** what the toolbar says while not connected (api.ts restores the connection on its own) */
+  link: LinkState;
 
   config: AppConfig | null;
   repoId: string | null;
@@ -201,6 +204,7 @@ export function initialState(): State {
     boot: "starting",
     bootMessage: "Starting backend…",
     connected: false,
+    link: "reconnecting",
     config: null,
     repoId: null,
     view: "changes",

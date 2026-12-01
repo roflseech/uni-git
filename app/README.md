@@ -35,6 +35,34 @@ are excluded by `cli.extensionsExclude`).
 - Dev mode (`npm run dev`) runs the shell with `--enable-extensions=false` and the backend under `tsx watch` instead,
   with `--data-dir ../app/data` so both modes share the same `data/`.
 
+## When the backend or a link dies
+
+Seen in the field: after a system sleep the backend was gone without a trace (no log line, no crash report: libuv sets
+`SEM_NOGPFAULTERRORBOX`, so Windows records nothing) and the window stayed "offline" for good. The shell never restarts
+an extension, so the page does it (`frontend/src/api.ts`, `frontend/src/session.ts`):
+
+- The events socket is reopened on close. If the backend at the known address does not answer, `data/session.json` is
+  read again (another backend may have taken over; `npm run dev` restarts land here too). If none answers for 2.5 s and
+  `extensions.getStats()` shows the backend is no longer linked to the shell, the page starts one: the command from
+  `app.getConfig()` with `${NL_PATH}` substituted, through `os.spawnProcess`, plus the shell's handshake on stdin
+  (`nlConnectToken` is the second half of `NL_TOKEN`, as `neutralino.js` uses it), so the new backend links to the
+  shell as the same extension id. It gets `--shell-pid` (exit with the shell; exit after 60 s if no window connects).
+  Measured: ~4.5 s from the kill to a working window.
+- An open socket is pinged every 10 s while visible, and at once after a sleep (a gap in the page's timers), on focus
+  and on `visibilitychange`. Two misses close it; a backend still linked to the shell gets 10 s more, then the page
+  kills it (`taskkill /F` / `kill -9`) before starting another. Otherwise its later exit unregisters the replacement:
+  the shell keeps extensions in a map by id and erases by id on any disconnect.
+- Requests in flight to a backend that is given up are aborted; calls made while reconnecting wait up to 15 s for it.
+  A new backend (another pid in `hello`) makes the page fetch config, status and the repository watcher again.
+- A page-started process's stdout and stderr become `spawnedProcess` events for the page **and every extension**. So
+  a backend started with `--shell-pid` writes nothing to the console, and `shellLink.ts` ignores those events:
+  logging them fed the log back into itself.
+- The page's own link to the shell (`serverOffline`): native calls would wait forever and no backend could be started,
+  so the page reloads once the shell still serves its files. The token survives in `sessionStorage`; repository, view
+  and commit message are kept.
+- `backend.log` now shows exit codes, uncaught errors and `running again after a … pause (system sleep or a blocked
+  event loop)`: the next time a backend dies, the log tells whether it lived through the sleep.
+
 `npm run dist` at the repo root builds everything and runs `neu build` → `app/dist/uni-git/`.
 
 ## Version and updates

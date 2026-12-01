@@ -33,8 +33,11 @@ export interface ShellLinkOptions {
   exitGraceMs?: number;
 }
 
-/** Events that fire all the time and say nothing about the link. */
-const QUIET_EVENTS = new Set(["windowFocus", "windowBlur", "extensionReady", "extClientConnect", "clientConnect", "clientDisconnect"]);
+/**
+ * Events that fire all the time and say nothing about the link. spawnedProcess carries the output of processes the
+ * page starts (a replacement backend among them): logging it would feed the log back into itself.
+ */
+const QUIET_EVENTS = new Set(["windowFocus", "windowBlur", "extensionReady", "extClientConnect", "clientConnect", "clientDisconnect", "spawnedProcess"]);
 
 const CALL_TIMEOUT_MS = 500;
 const SHELL_EXIT_CAP_MS = 6000;

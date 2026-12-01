@@ -66,7 +66,7 @@ export class Backend {
   private readonly handlers: Handlers;
   private pendingLogs = new Map<string, string>();
   private logFlush: NodeJS.Timeout | null = null;
-  private hadClient = false;
+  private connectedOnce = false;
   private closed = false;
   private orphanTimer: NodeJS.Timeout | null = null;
   private uiLogMinute = 0;
@@ -162,11 +162,16 @@ export class Backend {
 
   // ───────────── websocket ─────────────
 
+  /** A window has connected at least once. */
+  get hadClient(): boolean {
+    return this.connectedOnce;
+  }
+
   private onClient(ws: WebSocket): void {
     // the first connection of a session is the normal start; any later one means the page reconnected or reloaded
-    if (this.hadClient) this.opts.log(`UI connected again (${this.clients.size + 1} connected)`);
+    if (this.connectedOnce) this.opts.log(`UI connected again (${this.clients.size + 1} connected)`);
     this.clients.add(ws);
-    this.hadClient = true;
+    this.connectedOnce = true;
     if (this.orphanTimer) {
       clearTimeout(this.orphanTimer);
       this.orphanTimer = null;
@@ -183,7 +188,7 @@ export class Backend {
 
   /** No UI left: the window was closed or the shell crashed. Exit at once if the shell is gone, else give a reload a moment. */
   private checkOrphan(): void {
-    if (!this.hadClient || this.clients.size > 0) return;
+    if (!this.connectedOnce || this.clients.size > 0) return;
     if (this.opts.isShellAlive?.() === false) {
       this.opts.onShutdownRequest("shell process gone and no UI client");
       return;

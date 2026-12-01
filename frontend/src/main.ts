@@ -3,7 +3,7 @@
  * immediately and fills it in once the backend answers.
  */
 import { App } from "./app.js";
-import { hasShell } from "./session.js";
+import { hasShell, markShellLost } from "./session.js";
 import { logUncaughtErrors, uiLog } from "./uilog.js";
 
 logUncaughtErrors();
@@ -40,13 +40,18 @@ if (hasShell()) {
   });
 
   // The client library never reconnects: from here on the close button cannot reach this page, and native calls
-  // wait forever. The backend sees the close on its own link to the shell and closes the window instead.
-  Neutralino.events.on("serverOffline", () => uiLog("the page lost its connection to the Neutralino shell (serverOffline)"));
+  // wait forever. The backend sees the close on its own link to the shell and closes the window meanwhile; the page
+  // reloads to connect again (App.onShellLost).
+  Neutralino.events.on("serverOffline", () => {
+    markShellLost();
+    uiLog("the page lost its connection to the Neutralino shell (serverOffline)");
+    void app.onShellLost();
+  });
 
   // Hide first, then exit: WebView2 teardown takes ~300 ms and would keep the window visible otherwise.
   // A failed or hanging hide must not keep the window open.
   Neutralino.events.on("windowClose", async () => {
-    app.api?.shutdown();
+    app.onWindowClose();
     await Promise.race([Neutralino.window.hide().catch(() => {}), new Promise((r) => window.setTimeout(r, 300))]);
     await Neutralino.app.exit();
   });
