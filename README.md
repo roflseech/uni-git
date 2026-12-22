@@ -1,3 +1,5 @@
+<img src="docs/icon.svg" alt="" width="96">
+
 # uni-git
 
 An easy Git client with Unity integrations, for Windows and macOS. It starts fast, never freezes the window while git works, and keeps itself up to date.

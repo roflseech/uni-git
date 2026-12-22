@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <!-- App icon. frontend/public/icons/appIcon.png is this drawing at 1024 × 1024: render it again after a change. -->
+  <!-- under the faces: without it the background shows through the seams between them -->
+  <polygon points="128,8 231.9,68 231.9,188 128,248 24.1,188 24.1,68" fill="#14a394"/>
+  <polygon points="128,8 231.9,68 128,128 24.1,68" fill="#5eead4"/>
+  <polygon points="231.9,68 231.9,188 128,248 128,128" fill="#0f766e"/>
+  <path d="M76 98L128 128L180 98M128 128V190" fill="none" stroke="#fff" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+  <g fill="#fff"><circle cx="76" cy="98" r="19"/><circle cx="180" cy="98" r="19"/><circle cx="128" cy="190" r="19"/></g>
+</svg>
