@@ -18,6 +18,24 @@ try {
 
 const WINDOW_LOGICAL = { width: 1180, height: 760 };
 
+/**
+ * Neutralino takes the window size in physical pixels on Windows, so the logical size from the config is scaled up on
+ * HiDPI screens. On macOS (and GTK) it is in logical units already. There only a window larger than the screen is
+ * corrected: versions up to 0.1.11 made one on Retina screens, and the shell restores the size it had when it closed.
+ */
+async function fitWindow(): Promise<void> {
+  if (NL_OS === "Windows") {
+    const dpr = window.devicePixelRatio;
+    if (dpr <= 1.05) return;
+    await Neutralino.window.setSize({ width: Math.round(WINDOW_LOGICAL.width * dpr), height: Math.round(WINDOW_LOGICAL.height * dpr) });
+  } else {
+    const { width = 0, height = 0 } = await Neutralino.window.getSize();
+    if (width <= screen.width && height <= screen.height) return;
+    await Neutralino.window.setSize({ width: Math.min(WINDOW_LOGICAL.width, screen.availWidth), height: Math.min(WINDOW_LOGICAL.height, screen.availHeight) });
+  }
+  await Neutralino.window.center();
+}
+
 const root = document.getElementById("app");
 if (!root) throw new Error("#app missing");
 const app = new App(root);
@@ -26,15 +44,9 @@ if (hasShell()) {
   Neutralino.init();
 
   Neutralino.events.on("ready", async () => {
-    // Neutralino window size is in physical pixels; match the logical size from the config on HiDPI screens.
-    const dpr = window.devicePixelRatio;
-    if (dpr > 1.05 && !sessionStorage.getItem("uni-git.sized")) {
+    if (!sessionStorage.getItem("uni-git.sized")) {
       sessionStorage.setItem("uni-git.sized", "1");
-      await Neutralino.window.setSize({
-        width: Math.round(WINDOW_LOGICAL.width * dpr),
-        height: Math.round(WINDOW_LOGICAL.height * dpr),
-      });
-      await Neutralino.window.center();
+      await fitWindow().catch((e: Error) => uiLog(`could not size the window: ${e.message}`));
     }
     void app.start();
   });

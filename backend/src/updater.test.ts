@@ -1,12 +1,13 @@
 import { generateKeyPairSync, sign, type KeyObject } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { UpdateState } from "@uni-git/shared";
-import { compareVersions, filesFor, parseManifest, planUpdate, platformKey, sha256, Updater, verifyManifest, type Manifest, type ManifestFile } from "./updater.js";
+import { compareVersions, ensureSigned, filesFor, parseManifest, planUpdate, platformKey, sha256, Updater, verifyManifest, type Manifest, type ManifestFile } from "./updater.js";
 
 const keys = generateKeyPairSync("ed25519");
 const PUB = keys.publicKey.export({ type: "spki", format: "der" }).toString("base64");
@@ -214,5 +215,23 @@ describe("Updater against a local release server", () => {
     expect(updater(bare, "0.1.1").get().message).toMatch(/not an installed copy/);
     rmSync(dir, { recursive: true, force: true });
     rmSync(bare, { recursive: true, force: true });
+  });
+});
+
+describe.skipIf(process.platform !== "darwin")("ensureSigned (macOS)", () => {
+  it("signs an unsigned binary and leaves a signed one byte for byte", () => {
+    const dir = mkdtempSync(join(tmpdir(), "unigit-sign-"));
+    const file = join(dir, "binary");
+    copyFileSync("/usr/bin/true", file);
+    const valid = () => spawnSync("codesign", ["--verify", file]).status === 0;
+    const before = sha256(readFileSync(file));
+    ensureSigned(file, () => {});
+    expect(sha256(readFileSync(file))).toBe(before);
+
+    execFileSync("codesign", ["--remove-signature", file], { stdio: "ignore" });
+    expect(valid()).toBe(false);
+    ensureSigned(file, () => {});
+    expect(valid()).toBe(true);
+    rmSync(dir, { recursive: true, force: true });
   });
 });

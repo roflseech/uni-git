@@ -161,6 +161,33 @@ export async function stopBackendProcess(pid: number): Promise<void> {
   uiLog(`stopped the backend ${pid}, which hung (exit code ${result.exitCode})`);
 }
 
+/**
+ * Restarts the app after an update. On macOS app.restartProcess() does not work for an app opened from its bundle: the
+ * new shell is a child of the old one, and when an app exits, macOS terminates everything it started, the new window's
+ * backend and web page included (the page comes back without its token: "cannot connect with the framework core").
+ * So the bundle is opened again through Launch Services, which makes the new shell an app of its own.
+ */
+export async function restartShell(): Promise<void> {
+  const bundle = NL_OS === "Darwin" ? await macBundle().catch(() => null) : null;
+  if (bundle) {
+    // -n: a new instance, while this one is still there
+    const r = await Neutralino.os.execCommand(`open -n ${shellQuote(bundle)}`);
+    if (r.exitCode === 0) return Neutralino.app.exit();
+    uiLog(`open -n ${bundle} failed (exit code ${r.exitCode}): ${r.stdErr.trim()}`);
+  }
+  await Neutralino.app.restartProcess();
+}
+
+/** The .app this shell was opened from (install.sh writes a launcher bundle); null when started from a terminal. */
+async function macBundle(): Promise<string | null> {
+  const r = await native(() => Neutralino.os.execCommand(`lsappinfo info -only bundlepath ${NL_PID}`));
+  return /="(\/.+\.app)\/?"/.exec(r.stdOut)?.[1] ?? null;
+}
+
+function shellQuote(s: string): string {
+  return `'${s.replace(/'/g, "'\\''")}'`;
+}
+
 /** Reported to the next backend's log: a replacement that exits at once (node missing, a broken bundle). */
 function watchExit(id: number, pid: number): void {
   const onEvent = (e: CustomEvent<{ id: number; action: string; data: unknown }>) => {

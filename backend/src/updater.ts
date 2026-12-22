@@ -277,8 +277,7 @@ export class Updater {
           mkdirSync(dirname(out), { recursive: true });
           writeFileSync(out, data);
           if (f.exec && process.platform !== "win32") chmodSync(out, 0o755);
-          // Apple Silicon does not run unsigned native code; an ad-hoc signature made here is enough (no quarantine flag)
-          if (f.exec && process.platform === "darwin" && !f.path.endsWith(".sh")) adhocSign(out, this.opts.log);
+          if (f.exec && platform === "mac_arm64" && process.platform === "darwin" && !f.path.endsWith(".sh")) ensureSigned(out, this.opts.log);
         }
         this.apply(stage, plan.files);
       } finally {
@@ -362,7 +361,18 @@ export class Updater {
   }
 }
 
-function adhocSign(file: string, log: (msg: string) => void): void {
+/**
+ * Apple Silicon does not run unsigned native code; an ad-hoc signature made here is enough (no quarantine flag).
+ * A binary that is already signed (the released one is, by the linker) must stay as it is: signing rewrites the file,
+ * its checksum no longer matches the manifest, and every start would "repair" it and ask for a restart.
+ */
+export function ensureSigned(file: string, log: (msg: string) => void): void {
+  try {
+    execFileSync("codesign", ["--verify", file], { stdio: "ignore", timeout: 30000 });
+    return;
+  } catch {
+    /* not signed */
+  }
   try {
     execFileSync("codesign", ["--force", "--sign", "-", file], { stdio: "ignore", timeout: 30000 });
   } catch (e) {
