@@ -4,6 +4,7 @@
 //   npm run build -w backend && npm run smoke -w backend
 import { spawn, execSync } from "node:child_process";
 import { mkdtempSync, writeFileSync, readFileSync, existsSync, mkdirSync, rmSync, chmodSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -348,7 +349,7 @@ try {
 
   // ── stage 2: merge scenarios against a local bare "origin", conflicts, cherry-pick, stash, tags, remotes ──
   const bare = join(root, "origin.git");
-  sh(`git init -q --bare "${bare}"`, root);
+  sh(`git init -q --bare -b master "${bare}"`, root);
   sh(`git remote add origin "${bare}"`);
   sh("git push -q -u origin master");
   sh("git switch -q -c topic");
@@ -397,6 +398,12 @@ try {
   check("merge conflict detected", j.state === "failed" && stC.operation === "merge" && stC.conflicts.some((f) => f.path === "c.txt"), JSON.stringify([j.state, stC.operation, stC.conflicts]));
   const mm = await post("/repo/merge-message", { repoId });
   check("merge message available", /Merge branch 'conflict-a'/.test(mm.message), mm.message);
+  const sides = async (path) => {
+    const c = await post("/repo/conflict/info", { repoId, path });
+    return [c.ours, c.theirs].map((s) => `${s.name}: ${s.commits.map((k) => k.subject).join(", ")}`);
+  };
+  const sidesM = await sides("c.txt");
+  check("conflict sides of a merge", sidesM[0] === "master: b" && sidesM[1] === "conflict-a: a", JSON.stringify(sidesM));
   j = (await post("/repo/conflict/resolve", { repoId, paths: ["c.txt"], take: "theirs" })).job;
   j = await waitJob(j.id);
   const stR = await post("/repo/status", { repoId });
@@ -419,6 +426,25 @@ try {
   j = await waitJob(j.id);
   const stAb = await post("/repo/status", { repoId });
   check("abort merge", j.state === "done" && stAb.operation === "none" && stAb.conflicts.length === 0 && readFileSync(join(repo, "c.txt"), "utf8").replace(/\r/g, "") === "D\n", JSON.stringify([j.error, stAb.operation, readFileSync(join(repo, "c.txt"), "utf8")]));
+
+  sh("git cherry-pick conflict-b || exit 0");
+  const sidesP = await sides("c.txt");
+  sh("git cherry-pick --abort");
+  sh("git revert --no-edit conflict-a || exit 0");
+  const sidesR = await sides("c.txt");
+  sh("git revert --abort");
+  writeFileSync(join(repo, "c.txt"), "E\n");
+  sh("git stash -q -- c.txt");
+  writeFileSync(join(repo, "c.txt"), "D2\n");
+  sh("git commit -q -am d2");
+  sh("git stash pop || exit 0");
+  const sidesS = await sides("c.txt");
+  sh("git checkout -q HEAD -- c.txt && git stash drop -q");
+  check(
+    "conflict sides of a cherry-pick, a revert, a stash",
+    sidesP[0].startsWith("master: d") && sidesP[1] === "cherry-picked commit: c" && sidesR[0].startsWith("master: d") && sidesR[1] === "undoing this commit: a" && sidesS[0] === "master: d2" && sidesS[1] === "stash or patch: ",
+    JSON.stringify([sidesP, sidesR, sidesS]),
+  );
 
   // "Take ours" on a text conflict together with a file we deleted and they changed: plain `checkout --ours` refused
   // the whole list, and staging it as it was put the conflict markers of c.txt into the index
@@ -549,6 +575,70 @@ try {
   } else {
     console.log("SKIP UnityYAMLMerge merge driver: no Unity editor installed");
   }
+
+  // images and models: both versions as bytes, from the index, the working copy, commits, conflict stages and Git LFS
+  const bin = (n) => Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0xff, 0xfe, 0x0d, 0x0a, n]);
+  const content = async (path, version) => {
+    const r = await fetch(`http://127.0.0.1:${session.port}/repo/media/bytes`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${session.token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ repoId, path, id: version?.id }),
+    });
+    return r.ok ? Buffer.from(await r.arrayBuffer()) : null;
+  };
+  const holds = async (media, before, after) => {
+    for (const [version, want] of [[media.before, before], [media.after, after]]) {
+      if (!want !== !version || (want && !want.equals((await content(media.path, version)) ?? Buffer.alloc(0)))) return false;
+    }
+    return true;
+  };
+  mkdirSync(join(repo, "Art"));
+  writeFileSync(join(repo, "Art/My icon.png"), bin(1));
+  const mNew = await post("/repo/media", { repoId, path: "Art/My icon.png", area: "unstaged" });
+  check("media: untracked image", mNew.kind === "image" && (await holds(mNew, null, bin(1))), JSON.stringify(mNew));
+  sh('git add Art && git commit -q -m art');
+  writeFileSync(join(repo, "Art/My icon.png"), bin(2));
+  const mMod = await post("/repo/media", { repoId, path: "Art/My icon.png", area: "unstaged" });
+  check("media: index and working copy", await holds(mMod, bin(1), bin(2)), JSON.stringify(mMod));
+  sh('git add Art');
+  const mStaged = await post("/repo/media", { repoId, path: "Art/My icon.png", area: "staged" });
+  check("media: HEAD and index", (await holds(mStaged, bin(1), bin(2))) && mStaged.before.id === mMod.before.id, JSON.stringify(mStaged));
+  sh('git commit -q -m art2 && git mv "Art/My icon.png" Art/icon.png');
+  const renamedIcon = (await post("/repo/status", { repoId })).staged.find((f) => f.path === "Art/icon.png");
+  const mRen = await post("/repo/media", { repoId, path: "Art/icon.png", oldPath: renamedIcon?.oldPath, area: "staged" });
+  check("media: staged rename", renamedIcon?.oldPath === "Art/My icon.png" && mRen.before?.id === mRen.after?.id && (await holds(mRen, bin(2), bin(2))), JSON.stringify([renamedIcon, mRen]));
+  sh("git commit -q -m art3");
+  const mCommit = await post("/repo/media", { repoId, path: "Art/My icon.png", sha: sh("git rev-parse HEAD~1").trim() });
+  check("media: commit and its parent", await holds(mCommit, bin(1), bin(2)), JSON.stringify(mCommit));
+  sh("git switch -q -c art-theirs");
+  writeFileSync(join(repo, "Art/icon.png"), bin(3));
+  sh("git commit -q -am art-theirs && git switch -q master");
+  writeFileSync(join(repo, "Art/icon.png"), bin(4));
+  sh("git commit -q -am art-ours");
+  sh("git merge art-theirs || exit 0");
+  const mConf = await post("/repo/media", { repoId, path: "Art/icon.png", area: "conflict" });
+  check("media: ours and theirs of a conflict", await holds(mConf, bin(4), bin(3)), JSON.stringify(mConf));
+  sh("git merge --abort");
+  // an LFS pointer in git, the content in the working copy
+  const oid = createHash("sha256").update(bin(5)).digest("hex");
+  writeFileSync(join(repo, "Art/big.fbx"), `version https://git-lfs.github.com/spec/v1\noid sha256:${oid}\nsize 10\n`);
+  sh("git add Art/big.fbx && git commit -q -m lfs");
+  writeFileSync(join(repo, "Art/big.fbx"), bin(6));
+  const mAway = await post("/repo/media", { repoId, path: "Art/big.fbx", area: "unstaged" });
+  check("media: LFS object not downloaded", mAway.kind === "model" && /LFS/.test(mAway.before?.error ?? "") && mAway.before.size === 10 && !mAway.after.error, JSON.stringify(mAway));
+  const lfsDir = join(repo, ".git/lfs/objects", oid.slice(0, 2), oid.slice(2, 4));
+  mkdirSync(lfsDir, { recursive: true });
+  writeFileSync(join(lfsDir, oid), bin(5));
+  check("media: LFS content", await holds(await post("/repo/media", { repoId, path: "Art/big.fbx", area: "unstaged" }), bin(5), bin(6)));
+  sh("git checkout -q -- Art/big.fbx");
+  check("media: a pointer in the working copy", await holds(await post("/repo/media", { repoId, path: "Art/big.fbx", area: "unstaged" }), bin(5), bin(5)));
+  const badMedia = [
+    await refused("/repo/media", { repoId, path: "a.txt", area: "unstaged" }),
+    await refused("/repo/media", { repoId, path: "../x.png", area: "unstaged" }),
+    await refused("/repo/media/bytes", { repoId, path: "Art/icon.png", id: "lfs:../../../config" }),
+    await refused("/repo/media/bytes", { repoId, path: "Art/icon.png", id: "lfs:abc" }),
+  ];
+  check("media: other files and made-up ids refused", badMedia.every(Boolean), JSON.stringify(badMedia));
 
   // cherry-pick a commit from another branch
   sh("git switch -q -c pick-src");

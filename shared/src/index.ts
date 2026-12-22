@@ -3,9 +3,11 @@
  * Kept free of runtime dependencies so both sides can import it.
  */
 import type { TaskPreset, TaskTemplate } from "./tasks.js";
+import type { MediaPreview } from "./media.js";
 import type { UnityChoice, UnityPreview } from "./unity.js";
 export * from "./tasks.js";
 export * from "./mergePlan.js";
+export * from "./media.js";
 export * from "./unity.js";
 
 export const APP_NAME = "uni-git";
@@ -283,6 +285,21 @@ export interface CommitDetails extends CommitInfo {
   files: FileChange[];
 }
 
+/** One side of a conflicted file. */
+export interface ConflictSide {
+  /** the branch, or what is being applied when that is not a branch ("cherry-picked commit") */
+  name: string;
+  /** commits of this side that changed the file since the two sides parted, newest first */
+  commits: CommitInfo[];
+  hasMore: boolean;
+}
+
+export interface ConflictInfo {
+  path: string;
+  ours: ConflictSide;
+  theirs: ConflictSide;
+}
+
 // ───────────────────────── jobs ─────────────────────────
 
 export type JobState = "queued" | "running" | "done" | "failed" | "cancelled";
@@ -428,6 +445,8 @@ export interface Api {
   "/repo/auth": { req: { repoId: string }; res: RepoAuthView };
   "/repo/auth/save": { req: { repoId: string; username: string; sshKey: string }; res: { ok: boolean } };
   "/repo/auth/test": { req: { repoId: string }; res: { job: JobInfo } };
+  /** Where the two sides of a conflicted file come from: branches and the commits that changed the file. */
+  "/repo/conflict/info": { req: { repoId: string; path: string }; res: ConflictInfo };
   "/repo/conflict/resolve": { req: { repoId: string; paths: string[]; take: "ours" | "theirs" | "mark" }; res: { job: JobInfo } };
   /**
    * Objects and properties of a Unity scene/prefab instead of text. A conflicted file (area "conflict") is merged from
@@ -438,6 +457,13 @@ export interface Api {
   "/repo/unity/resolve": { req: { repoId: string; path: string; choices: Record<string, UnityChoice> }; res: { job: JobInfo } };
   /** Runs UnityYAMLMerge on conflicted files (index stages); the ones it merges cleanly are written and staged. */
   "/repo/unity/yamlmerge": { req: { repoId: string; paths: string[] }; res: { job: JobInfo } };
+  /**
+   * The two versions of an image or 3D model (media.ts): the ones the normal diff compares, ours and theirs of a
+   * conflicted file, or a commit's file and its parent's (sha). oldPath: the path before a rename.
+   */
+  "/repo/media": { req: { repoId: string; path: string; oldPath?: string; area?: ChangeArea; sha?: string }; res: MediaPreview };
+  /** Content of one version (`id` from /repo/media). The answer is the raw bytes, not JSON. */
+  "/repo/media/bytes": { req: { repoId: string; path: string; id: string }; res: Uint8Array };
   "/repo/operation/abort": { req: { repoId: string }; res: { job: JobInfo } };
   "/repo/operation/continue": { req: { repoId: string }; res: { job: JobInfo } };
   "/repo/cherry-pick": { req: { repoId: string; shas: string[] }; res: { job: JobInfo } };

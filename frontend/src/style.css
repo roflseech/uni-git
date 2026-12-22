@@ -442,3 +442,35 @@ body.resizing-v, body.resizing-v * { cursor: row-resize !important; user-select:
 .u-new { color: var(--add); flex: 0 1 auto; }
 .u-vals.list .u-old, .u-vals.list .u-new { max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; }
 .u-arrow { color: var(--ink-3); flex: none; }
+
+/* images and 3D models in place of the text diff: a caption row over one cell per version */
+.media { display: flex; flex-direction: column; height: 100%; }
+.media .caps, .media .cells { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+.media .caps { flex: none; border-bottom: 1px solid var(--line-soft); }
+.media .cap { display: flex; gap: 8px; padding: 6px 10px; white-space: nowrap; overflow: hidden; }
+.media .cap .muted { overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.media .what { font-weight: 600; }
+.media .what.add { color: var(--add); }
+.media .what.del { color: var(--del); }
+.media .cells { position: relative; flex: 1; min-height: 0; grid-template-rows: minmax(0, 1fr); }
+.media .cell { display: flex; align-items: center; justify-content: center; min-height: 0; padding: 10px; }
+.media .cap + .cap, .media .cell + .cell { border-left: 1px solid var(--line-soft); }
+/* transparent pixels show the checkerboard */
+.media img { max-width: 100%; max-height: 100%; object-fit: contain; background: repeating-conic-gradient(var(--panel-2) 0 25%, var(--paper) 0 50%) 0 0 / 16px 16px; }
+/* one canvas under all cells: every model is drawn into its own column */
+.media canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: grab; touch-action: none; }
+.media canvas:active { cursor: grabbing; }
+.media canvas ~ .cell { pointer-events: none; z-index: 1; }
+.media .late { animation: late 0s 0.25s backwards; }
+@keyframes late { from { visibility: hidden; } }
+
+/* over the diff of a conflicted file: branch and commits of each side */
+.sides { flex: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); max-height: 40%; overflow: auto; border-bottom: 1px solid var(--line-soft); }
+.sides .side { padding: 6px 10px 7px; }
+.sides .side + .side { border-left: 1px solid var(--line-soft); }
+.sides .who { display: flex; align-items: baseline; gap: 8px; margin-bottom: 2px; }
+.sides .ref { flex: 0 1 auto; max-width: none; }
+.sides .by { display: flex; align-items: baseline; gap: 8px; margin-top: 3px; }
+/* the message matters most: two lines of it before it is cut, and the author gives way first */
+.sides .by .t { flex: 0 1 auto; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.sides .by .muted { flex: 0 1 auto; max-width: 35%; font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

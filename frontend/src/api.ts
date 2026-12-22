@@ -68,6 +68,16 @@ export class ApiClient {
   ) {}
 
   async call<R extends ApiRoute>(route: R, body: Api[R]["req"]): Promise<Api[R]["res"]> {
+    const r = await this.request(route, body);
+    return (await json(route, r)) as Api[R]["res"];
+  }
+
+  /** For the routes that answer with raw bytes instead of JSON. */
+  async bytes<R extends ApiRoute>(route: R, body: Api[R]["req"]): Promise<ArrayBuffer> {
+    return (await this.request(route, body)).arrayBuffer();
+  }
+
+  private async request<R extends ApiRoute>(route: R, body: Api[R]["req"]): Promise<Response> {
     if (this.downSince !== null) await this.whenConnected(CALL_WAIT_MS);
     let r: Response;
     try {
@@ -77,18 +87,11 @@ export class ApiClient {
       void this.check();
       throw new Error("The backend is not answering, reconnecting…");
     }
-    const text = await r.text();
-    let data: unknown = {};
-    try {
-      data = text ? JSON.parse(text) : {};
-    } catch {
-      throw new Error(`${route}: invalid response`);
-    }
     if (!r.ok) {
-      const err = data as { error?: string };
+      const err = (await json(route, r)) as { error?: string };
       throw new Error(err.error ?? `${route} failed (${r.status})`);
     }
-    return data as Api[R]["res"];
+    return r;
   }
 
   private post(route: string, body: string | null, init: RequestInit = {}): Promise<Response> {
@@ -359,6 +362,15 @@ export class ApiClient {
 
   private release(): void {
     for (const w of this.waiters.splice(0)) w();
+  }
+}
+
+async function json(route: string, r: Response): Promise<unknown> {
+  const text = await r.text();
+  try {
+    return text ? JSON.parse(text) : {};
+  } catch {
+    throw new Error(`${route}: invalid response`);
   }
 }
 

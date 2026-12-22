@@ -13,6 +13,10 @@ import type {
   UnityChoice,
   UnityObjectRef,
   UnityPreview,
+  ConflictInfo,
+  ConflictSide,
+  MediaPreview,
+  MediaVersion,
   CommitDetails,
   ConfigScope,
   RepoSettings,
@@ -32,10 +36,11 @@ import type {
   Snapshot,
 } from "@uni-git/shared";
 import { GitError, git, gitOut, type GitResult } from "./git.js";
-import { MERGE_TITLES, isUnityYamlPath, mergePlan } from "@uni-git/shared";
+import { MERGE_TITLES, isUnityYamlPath, mediaKindOf, mergePlan } from "@uni-git/shared";
 import type { JobContext, JobManager, JobTarget } from "./jobs.js";
+import { LFS_POINTER_MAX, lfsObjectPath, parseLfsPointer, type LfsPointer } from "./lfs.js";
 import { diffForNewFile, looksBinary, parseUnifiedDiff } from "./parse/diff.js";
-import { LOG_FORMAT, REFS_FORMAT, parseLog, parseRefs, parseStashes, parseSubmodules } from "./parse/log.js";
+import { LOG_FORMAT, REFS_FORMAT, mergedName, parseLog, parseRefs, parseStashes, parseSubmodules } from "./parse/log.js";
 import { parseNameStatus, parseStatus } from "./parse/status.js";
 import { emitUnityYaml, parseUnityYaml, type UnityFile } from "./parse/unityYaml.js";
 import { UnityNames, diffUnity, mergeUnity } from "./parse/unityMerge.js";
@@ -43,6 +48,8 @@ import { YAML_MERGE_ARGS, defaultAttributesFile, findUnityYamlMerge, runTool, un
 
 const MAX_NEW_FILE_BYTES = 4 * 1024 * 1024;
 const LOG_PAGE_MAX = 500;
+/** commits listed per side of a conflicted file */
+const CONFLICT_COMMITS = 3;
 /**
  * Path lists longer than this (characters) do not go on git's command line: Windows limits a whole command line to
  * 32 767 characters (spawn fails with ENAMETOOLONG), and "Stage all" in a big project easily has more.
@@ -113,12 +120,15 @@ async function splitFolders(root: string, paths: string[]): Promise<{ dirs: stri
 }
 /** a Unity scene/prefab version larger than this is not parsed for the preview */
 const MAX_UNITY_BYTES = 48 * 1024 * 1024;
+/** an image or model version larger than this is not sent to the page (a 128 MB FBX still opens in about a second) */
+const MAX_MEDIA_BYTES = 150 * 1024 * 1024;
 
 export class RepoService {
   private gitDir: string | null = null;
   private readonly cacheDir: string;
   /** script guid → class name (null: not found), from the .cs.meta files of the repository */
   private readonly scripts = new Map<string, string | null>();
+  private lfsStorage: Promise<string> | null = null;
 
   constructor(
     readonly entry: RepoEntry,
@@ -325,6 +335,136 @@ export class RepoService {
     const parsed = parseUnifiedDiff(r.stdout, path);
     if (r.truncated) parsed.truncated = true;
     return parsed;
+  }
+
+  // ───────────── conflicts: where the two sides come from ─────────────
+
+  async conflictInfo(path: string): Promise<ConflictInfo> {
+    const [operation, head] = await Promise.all([
+      this.operation(),
+      git(["symbolic-ref", "--short", "-q", "HEAD"], { cwd: this.path, allowFailure: true }),
+    ]);
+    const ours = head.stdout.trim() || "HEAD";
+    const side = async (name: string | Promise<string>, args: string[]): Promise<ConflictSide> => ({ name: await name, ...(await this.commitsOf(args)) });
+    const pair = async (...sides: [Promise<ConflictSide>, Promise<ConflictSide>]): Promise<ConflictInfo> => {
+      const [ours, theirs] = await Promise.all(sides);
+      return { path, ours, theirs };
+    };
+    /** one commit applied onto ours: the sides parted at its parent (at the commit itself when it is being undone) */
+    const applied = (rev: string, name: string, base = `${rev}^1`) =>
+      pair(side(ours, [`${base}..HEAD`, "--", path]), side(name, ["--no-walk", rev, "--"]));
+    switch (operation) {
+      case "merge":
+        return pair(side(ours, ["MERGE_HEAD..HEAD", "--", path]), side(this.mergedBranch(), ["HEAD..MERGE_HEAD", "--", path]));
+      case "cherry-pick":
+        return applied("CHERRY_PICK_HEAD", "cherry-picked commit");
+      case "revert":
+        return applied("REVERT_HEAD", "undoing this commit", "REVERT_HEAD");
+      case "rebase":
+        return applied("REBASE_HEAD", "rebased commit");
+      default:
+        // git keeps no record of what a stash or a patch was applied from
+        return { path, ours: await side(ours, ["-1", "HEAD", "--", path]), theirs: { name: "stash or patch", commits: [], hasMore: false } };
+    }
+  }
+
+  private async commitsOf(args: string[]): Promise<{ commits: CommitInfo[]; hasMore: boolean }> {
+    const r = await git(["log", `--format=${LOG_FORMAT}`, `--max-count=${CONFLICT_COMMITS + 1}`, ...args], { cwd: this.path, allowFailure: true });
+    const commits = r.code === 0 ? parseLog(r.stdout) : [];
+    return { commits: commits.slice(0, CONFLICT_COMMITS), hasMore: commits.length > CONFLICT_COMMITS };
+  }
+
+  /** The branch being merged, as git's merge message and the refs at MERGE_HEAD name it. */
+  private async mergedBranch(): Promise<string> {
+    const [message, refs] = await Promise.all([
+      this.mergeMessage(),
+      git(["for-each-ref", "--points-at=MERGE_HEAD", "--format=%(refname:short)", "refs/heads", "refs/remotes", "refs/tags"], { cwd: this.path, allowFailure: true }),
+    ]);
+    return mergedName(message, refs.stdout.split(/\r?\n/).filter(Boolean)) ?? (await gitOut(["rev-parse", "--short", "MERGE_HEAD"], this.path)).trim();
+  }
+
+  // ───────────── images / 3D models ─────────────
+
+  /** The two versions of an image or model; their content is fetched by id (mediaBytes). */
+  async media(path: string, area?: ChangeArea, sha?: string, oldPath?: string): Promise<MediaPreview> {
+    const kind = mediaKindOf(path);
+    if (!kind) throw new Error(`Not an image or model: ${path}`);
+    const from = oldPath ?? path;
+    if (sha) return { path, kind, ...(await this.mediaBlobs(`${sha}^1:${from}`, `${sha}:${path}`)) };
+    if (area === "conflict") return { path, kind, ...(await this.mediaBlobs(`:2:${path}`, `:3:${path}`)) };
+    if (area === "staged") return { path, kind, ...(await this.mediaBlobs(`HEAD:${from}`, `:${path}`)) };
+    const [{ before }, after] = await Promise.all([this.mediaBlobs(`:${from}`), this.mediaWorking(path)]);
+    return { path, kind, before, after };
+  }
+
+  async mediaBytes(path: string, id: string): Promise<Buffer> {
+    if (!mediaKindOf(path)) throw new Error(`Not an image or model: ${path}`);
+    const [, store, name] = /^(blob|lfs|work):([0-9a-f.-]+)$/.exec(id) ?? [];
+    if (!store || !name) throw new Error(`Unknown version ${id}`);
+    if (store === "blob") {
+      const r = await git(["cat-file", "blob", name], { cwd: this.path, binary: true, maxOutput: MAX_MEDIA_BYTES });
+      if (r.truncated || !r.bytes) throw new Error(tooLargeToPreview());
+      return r.bytes;
+    }
+    if (store === "lfs" && !/^[0-9a-f]{64}$/.test(name)) throw new Error(`Unknown version ${id}`);
+    const file = store === "lfs" ? lfsObjectPath(await this.lfsDir(), name) : join(this.path, path);
+    if ((await stat(file)).size > MAX_MEDIA_BYTES) throw new Error(tooLargeToPreview());
+    return readFile(file);
+  }
+
+  /** Versions stored in git, by revision; null where the file does not exist (one git call for both). */
+  private async mediaBlobs(before: string, after?: string): Promise<{ before: MediaVersion | null; after: MediaVersion | null }> {
+    const revs = after === undefined ? [before] : [before, after];
+    const r = await git(["cat-file", "--batch-check"], { cwd: this.path, input: revs.map((rev) => `${rev}\n`).join("") });
+    const lines = r.stdout.split("\n");
+    const [b, a] = await Promise.all(
+      revs.map(async (_, i): Promise<MediaVersion | null> => {
+        // "<oid> blob <size>", or "<revision> missing"
+        const m = /^([0-9a-f]{40,64}) blob (\d+)$/.exec(lines[i] ?? "");
+        if (!m) return null;
+        const size = Number(m[2]);
+        if (size < LFS_POINTER_MAX) {
+          const small = await git(["cat-file", "blob", m[1]!], { cwd: this.path, binary: true });
+          const pointer = small.bytes && parseLfsPointer(small.bytes);
+          if (pointer) return this.mediaLfs(pointer);
+        }
+        return mediaVersion(`blob:${m[1]}`, size);
+      }),
+    );
+    return { before: b ?? null, after: a ?? null };
+  }
+
+  private async mediaWorking(path: string): Promise<MediaVersion | null> {
+    const full = join(this.path, path);
+    try {
+      const s = await stat(full);
+      if (!s.isFile()) return null;
+      // checked out without its content (GIT_LFS_SKIP_SMUDGE): the working copy is the pointer itself
+      const pointer = s.size < LFS_POINTER_MAX ? parseLfsPointer(await readFile(full)) : null;
+      return pointer ? await this.mediaLfs(pointer) : mediaVersion(`work:${s.mtimeMs}-${s.size}`, s.size);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw e;
+    }
+  }
+
+  private async mediaLfs(p: LfsPointer): Promise<MediaVersion> {
+    const v = mediaVersion(`lfs:${p.oid}`, p.size);
+    const here = await stat(lfsObjectPath(await this.lfsDir(), p.oid)).then((s) => s.isFile(), () => false);
+    return here ? v : { ...v, error: "Stored in Git LFS and not downloaded to this computer" };
+  }
+
+  /** Folder of the LFS objects: .git/lfs (shared by all worktrees) unless lfs.storage says otherwise. */
+  private lfsDir(): Promise<string> {
+    this.lfsStorage ??= (async () => {
+      const [common, custom] = await Promise.all([
+        gitOut(["rev-parse", "--git-common-dir"], this.path),
+        git(["config", "--type=path", "--get", "lfs.storage"], { cwd: this.path, allowFailure: true }),
+      ]);
+      return resolve(this.path, common.trim(), (custom.code === 0 && custom.stdout.trim()) || "lfs");
+    })();
+    this.lfsStorage.catch(() => (this.lfsStorage = null));
+    return this.lfsStorage;
   }
 
   // ───────────── Unity scenes / prefabs ─────────────
@@ -1246,6 +1386,12 @@ function describePaths(paths: string[]): string {
   if (paths.length === 1) return basename(paths[0] ?? "");
   return `${paths.length} files`;
 }
+
+function mediaVersion(id: string, size: number): MediaVersion {
+  return size > MAX_MEDIA_BYTES ? { id, size, error: tooLargeToPreview() } : { id, size };
+}
+
+const tooLargeToPreview = (): string => `Too large to preview (over ${formatSize(MAX_MEDIA_BYTES)})`;
 
 function formatSize(bytes: number): string {
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;

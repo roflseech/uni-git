@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parseNameStatus, parseStatus } from "./status.js";
 import { diffForNewFile, parseUnifiedDiff } from "./diff.js";
-import { parseLog, parseRefs, parseStashes, parseSubmodules } from "./log.js";
+import { mergedName, parseLog, parseRefs, parseStashes, parseSubmodules } from "./log.js";
 import { progressStep } from "../jobs.js";
 import { isRelevant } from "../watcher.js";
 import { classify } from "../askpass.js";
@@ -132,6 +132,23 @@ describe("parseLog / parseRefs", () => {
       { index: 1, ref: "stash@{1}", message: "WIP" },
     ]);
     expect(parseSubmodules("submodule.libs.path libs/shared\nsubmodule.x.path tools/x\n")).toEqual(["libs/shared", "tools/x"]);
+  });
+});
+
+describe("mergedName", () => {
+  it("names the branch as the merge message does", () => {
+    expect(mergedName("Merge branch 'feature/x' into dev", ["feature/x", "origin/feature/x"])).toBe("feature/x");
+    expect(mergedName("Merge remote-tracking branch 'origin/main'\n\n# Conflicts:", [])).toBe("origin/main");
+  });
+
+  it("a pull: the remote branch, not the local one of the same name", () => {
+    expect(mergedName("Merge branch 'main' of github.com:a/b", ["origin/HEAD", "origin/main"])).toBe("origin/main");
+    expect(mergedName("Merge branch 'main' of github.com:a/b", [])).toBe("main");
+  });
+
+  it("falls back to a ref at the merged commit", () => {
+    expect(mergedName("my own message", ["topic"])).toBe("topic");
+    expect(mergedName("", [])).toBeNull();
   });
 });
 

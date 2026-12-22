@@ -2,9 +2,9 @@
  * Application: state, backend calls, event handling and the top-level layout.
  * Views live in ./views and rebuild their container when their slice of state changes.
  */
-import type { AppConfig, AskpassRequest, CommitInfo, FileRef, JobInfo, RepoEntry, RepoRefs, RepoStatus, ServerEvent, Theme, UiLayout, UnityChoice, UnityPreview } from "@uni-git/shared";
+import type { AppConfig, AskpassRequest, CommitInfo, FileDiff, FileRef, JobInfo, RepoEntry, RepoRefs, RepoStatus, ServerEvent, Theme, UiLayout, UnityChoice, UnityPreview } from "@uni-git/shared";
 import { applyTheme, hunkPatch } from "./format.js";
-import { BUILT_IN_PRESETS, buildBranchName, isUnityYamlPath, sameTemplate, taskCodeFromBranch, type TaskTemplate } from "@uni-git/shared";
+import { BUILT_IN_PRESETS, buildBranchName, isUnityYamlPath, mediaKindOf, sameTemplate, taskCodeFromBranch, type TaskTemplate } from "@uni-git/shared";
 import { ApiClient } from "./api.js";
 import { h, replaceChildren, setupSplitter, watchDoubleClicks } from "./dom.js";
 import { findSession, hasShell } from "./session.js";
@@ -356,6 +356,8 @@ export class App {
       selectedFile: null,
       selectedFiles: [],
       diff: null,
+      media: null,
+      conflict: null,
       unity: null,
       unityChoices: {},
       logBranch: null,
@@ -368,6 +370,7 @@ export class App {
       detailFile: null,
       detailDiff: null,
       detailUnity: null,
+      detailMedia: null,
       openMenu: null,
       amend: false,
       collapsedDirs: new Set(),
@@ -395,7 +398,7 @@ export class App {
   }
 
   private clearRepo(): void {
-    this.store.set({ repoId: null, status: null, refs: null, commits: [], selectedFile: null, selectedFiles: [], logBranch: null, diff: null, unity: null, unityChoices: {}, details: null, detailUnity: null });
+    this.store.set({ repoId: null, status: null, refs: null, commits: [], selectedFile: null, selectedFiles: [], logBranch: null, diff: null, media: null, conflict: null, unity: null, unityChoices: {}, details: null, detailUnity: null, detailMedia: null });
     this.setTitle(null);
   }
 
@@ -453,7 +456,7 @@ export class App {
     if (!s.selectedFile) return;
     const match = listOf(s.selectedFile.area).find((f) => f.path === s.selectedFile?.path);
     if (match) void this.selectFile({ area: match.area, path: match.path, kind: match.kind }, true);
-    else this.store.set({ selectedFile: kept[0] ?? null, diff: null, unity: null, unityChoices: {} });
+    else this.store.set({ selectedFile: kept[0] ?? null, diff: null, media: null, conflict: null, unity: null, unityChoices: {} });
   }
 
   setView(view: View): void {
@@ -471,7 +474,7 @@ export class App {
   async selectFile(sel: FileSel | null, keepIfSame = false): Promise<void> {
     if (!this.api || !this.state.repoId) return;
     if (!sel) {
-      this.store.set({ selectedFile: null, selectedFiles: [], diff: null, unity: null, unityChoices: {} });
+      this.store.set({ selectedFile: null, selectedFiles: [], diff: null, media: null, conflict: null, unity: null, unityChoices: {} });
       return;
     }
     const prev = this.state.selectedFile;
@@ -483,6 +486,10 @@ export class App {
     if (!keepIfSame) this.store.set({ selectedFiles: [file0] });
     if (this.unityShown(sel.path)) void this.loadUnity(same);
     else if (this.state.unity) this.store.set({ unity: null, unityChoices: {} });
+    if (sel.area === "conflict") void this.loadConflict(sel.path, same);
+    else this.store.set({ conflict: null });
+    if (mediaKindOf(sel.path)) return this.loadMedia(file0, same);
+    this.store.set({ media: null });
     const repoId = this.state.repoId;
     const file: FileRef = { path: sel.path, area: sel.area, kind: sel.kind };
     try {
@@ -975,7 +982,7 @@ export class App {
     const changed = ref !== s.logBranch;
     this.store.set({ logBranch: ref, view: "commits" });
     if (changed) {
-      this.store.set({ selectedSha: null, selectedShas: [], details: null, detailBranches: null, detailFile: null, detailDiff: null });
+      this.store.set({ selectedSha: null, selectedShas: [], details: null, detailBranches: null, detailFile: null, detailDiff: null, detailMedia: null });
       void this.reloadLog();
     }
   }
@@ -1062,7 +1069,7 @@ export class App {
         this.store.set({ commits, commitsHasMore: hasMore, commitsLoading: false });
       }
       const sel = this.state.selectedSha;
-      if (sel && !commits.some((c) => c.sha === sel)) this.store.set({ selectedSha: null, details: null, detailFile: null, detailDiff: null, detailBranches: null });
+      if (sel && !commits.some((c) => c.sha === sel)) this.store.set({ selectedSha: null, details: null, detailFile: null, detailDiff: null, detailMedia: null, detailBranches: null });
       else if (sel) void this.selectCommit(sel, true);
     } catch (e) {
       this.store.set({ commitsLoading: false });
@@ -1148,7 +1155,7 @@ export class App {
       this.store.set({ details, detailBranches: null });
       const file = details.files[0]?.path ?? null;
       if (file) void this.selectCommitFile(file);
-      else this.store.set({ detailFile: null, detailDiff: null });
+      else this.store.set({ detailFile: null, detailDiff: null, detailMedia: null });
       loadBranches();
     } catch (e) {
       this.toast((e as Error).message, "error");
@@ -1161,9 +1168,10 @@ export class App {
     const sha = s.selectedSha;
     if (!this.api || !repoId || !sha || s.details?.sha !== sha) return;
     const key = `${sha}:${path}`;
-    if (s.detailFile === path && s.detailDiff && this.detailDiffKey === key) return;
-    // the old diff stays (dimmed) until the new one is there
-    this.store.set({ detailFile: path });
+    if (s.detailFile === path && (s.detailDiff || s.detailMedia) && this.detailDiffKey === key) return;
+    // the old text diff stays (dimmed) until the new one is there; an image or model never shares the pane with a diff
+    this.store.set({ detailFile: path, detailMedia: null });
+    if (mediaKindOf(path)) return this.loadDetailMedia(repoId, sha, path);
     if (this.unityShown(path)) void this.loadDetailUnity();
     try {
       const diff = await this.api.call("/repo/commit-diff", { repoId, sha, path });
@@ -1177,8 +1185,71 @@ export class App {
     }
   }
 
-  /** `sha:path` the shown commit diff belongs to; differs from the selection while the next one is loading. */
+  /** `sha:path` the shown commit diff (or image, model) belongs to; differs from the selection while the next one is loading. */
   detailDiffKey: string | null = null;
+
+  /** Branches and commits behind the conflict, shown over its diff; the diff does not wait for them. */
+  private async loadConflict(path: string, refresh: boolean): Promise<void> {
+    const repoId = this.state.repoId;
+    if (!this.api || !repoId) return;
+    if (!refresh) this.store.set({ conflict: null });
+    // without them the conflict is just as resolvable: no error on screen
+    const conflict = await this.api.call("/repo/conflict/info", { repoId, path }).catch(() => null);
+    const cur = this.state.selectedFile;
+    if (!conflict || this.state.repoId !== repoId || cur?.path !== path || cur.area !== "conflict") return;
+    if (JSON.stringify(conflict) !== JSON.stringify(this.state.conflict)) this.store.set({ conflict });
+  }
+
+  // ───────────── images and 3D models ─────────────
+
+  /** The file is shown as pictures; `diff` is set for it only when that failed, to say why. */
+  mediaShown(path: string | null | undefined, diff: FileDiff | null): boolean {
+    return mediaKindOf(path) !== null && diff?.path !== path;
+  }
+
+  mediaBytes(repoId: string, path: string, id: string): Promise<ArrayBuffer> {
+    if (!this.api) return Promise.reject(new Error("No backend"));
+    return this.api.bytes("/repo/media/bytes", { repoId, path, id });
+  }
+
+  private mediaSeq = 0;
+
+  /** Versions of the image or model selected in Changes. `refresh`: the same file again, it stays on screen meanwhile. */
+  private async loadMedia(sel: FileSel, refresh: boolean): Promise<void> {
+    const repoId = this.state.repoId;
+    if (!this.api || !repoId) return;
+    const seq = ++this.mediaSeq;
+    if (!refresh) this.store.set({ media: null, diff: null });
+    const list = sel.area === "staged" ? this.state.status?.staged : this.state.status?.unstaged;
+    const oldPath = list?.find((f) => f.path === sel.path)?.oldPath;
+    let next: Partial<State>;
+    try {
+      const media = await this.api.call("/repo/media", { repoId, path: sel.path, area: sel.area, ...(oldPath ? { oldPath } : {}) });
+      const unchanged = JSON.stringify(media) === JSON.stringify(this.state.media);
+      next = { diff: null, ...(unchanged ? {} : { media }) };
+    } catch (e) {
+      next = { diff: { path: sel.path, hunks: [], binary: false, note: (e as Error).message } };
+    }
+    const cur = this.state.selectedFile;
+    if (seq !== this.mediaSeq || this.state.repoId !== repoId || cur?.path !== sel.path || cur.area !== sel.area) return;
+    this.store.set({ ...next, diffLoading: false });
+  }
+
+  /** Versions of an image or model of the selected commit. */
+  private async loadDetailMedia(repoId: string, sha: string, path: string): Promise<void> {
+    if (!this.api) return;
+    this.store.set({ detailDiff: null });
+    const oldPath = this.state.details?.files.find((f) => f.path === path)?.oldPath;
+    let next: Partial<State>;
+    try {
+      next = { detailMedia: await this.api.call("/repo/media", { repoId, path, sha, ...(oldPath ? { oldPath } : {}) }) };
+    } catch (e) {
+      next = { detailDiff: { path, hunks: [], binary: false, note: (e as Error).message } };
+    }
+    if (this.state.repoId !== repoId || this.state.selectedSha !== sha || this.state.detailFile !== path) return;
+    this.detailDiffKey = `${sha}:${path}`;
+    this.store.set(next);
+  }
 
   // ───────────── Unity scenes / prefabs: objects instead of YAML ─────────────
 

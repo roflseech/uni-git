@@ -9,10 +9,12 @@
     "typecheck": "tsc -b"
   },
   "dependencies": {
-    "@uni-git/shared": "*"
+    "@uni-git/shared": "*",
+    "three": "^0.188.0"
   },
   "devDependencies": {
     "@neutralinojs/lib": "^6.0.0",
+    "@types/three": "^0.188.0",
     "typescript": "^5.6.0",
     "vite": "^6.0.0"
   }

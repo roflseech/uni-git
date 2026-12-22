@@ -32,9 +32,10 @@ To uninstall, delete the folder above (this removes your uni-git settings too) a
 
 - **Repositories in groups.** A folder group picks up every repository inside a folder (say, all projects in `D:\Work`); a manual group holds repositories from anywhere. Open a repository or a whole group folder in VS Code or in Explorer / Finder.
 - **Changes.** Stage and unstage files, folders or single hunks; inline diff with syntax highlighting; commit, amend, commit & push.
+- **Images and 3D models.** PNG, JPG, FBX and GLB files show as pictures instead of "Binary file": the old and the new version side by side, in your changes, in the history and in conflicts. Drag to turn a model, use the wheel to zoom; both versions turn together.
 - **History.** Commits of any branch without switching to it; filter by text, author or task; see which branches contain a commit.
 - **Branches and merging in one click.** Merge main into your branch, update your branch from the latest remote main, or merge it into main and push, with an optional stash around the operation. The git commands are shown before you run them. "Is this branch merged?" and "Is this commit in that branch?" are answered in place.
-- **Conflicts.** Take ours or theirs per file, then continue or abort.
+- **Conflicts.** Every conflicted file shows which branch each side comes from and the messages of the commits that changed it there. Take ours or theirs per file, then continue or abort.
 - Cherry-pick (one commit or a range), stash, tags, remotes, submodules.
 - **Task trackers.** Per-repository templates (Jira and ClickUp presets included) build branch names from a task code, prefix commit messages and turn task codes into links to the tracker.
 - **Accounts.** Sign in through the browser with Git Credential Manager, or use personal access tokens and SSH keys. Password prompts appear in the app instead of leaving git hanging.
@@ -45,6 +46,7 @@ To uninstall, delete the folder above (this removes your uni-git settings too) a
 - Scenes, prefabs and other Unity assets merge with **UnityYAMLMerge**. uni-git finds the editor of your project (`ProjectSettings/ProjectVersion.txt`) in Unity Hub and gives it to git as the merge driver for its merges, pulls, cherry-picks and stash pops. Nothing is written into your repository; the path can be set in Global Settings.
 - **Preview** for `.prefab`, `.unity`, `.asset` and other Unity files: instead of YAML, the diff lists the changed objects under their GameObject path with "old → new" values. Untick it to see the raw YAML.
 - What UnityYAMLMerge cannot merge shows up as conflicts per property (`wrench → GameObject → m_Name`: base, ours, theirs) with ours / theirs, and for lists: combine, unique values from both, or by position. Apply writes the merged file and marks it resolved.
+- **Models** show their geometry, with triangle and mesh counts: no textures, materials or animation. Files kept in **Git LFS** work too, as long as their content is already on your computer; the preview never downloads anything.
 - Built for big projects: the file watcher ignores `Library/`, `Temp/`, `Logs/` and `obj/`, and C#, shaders and Unity YAML are highlighted in diffs.
 
 ---
@@ -60,7 +62,7 @@ Neutralino shell + Node/TypeScript backend + TypeScript frontend.
 
 ```
 app/        Neutralino shell: neutralino.config.json, bin/ (downloaded), resources/ (built frontend), extensions/backend/ (bundled backend)
-frontend/   Vite + TypeScript UI (no framework), builds into app/resources
+frontend/   Vite + TypeScript UI (no framework), builds into app/resources; three.js reads FBX/GLB in a worker that loads with the first model
 backend/    Node + TypeScript service: local HTTP/WS API, git CLI wrapper, per-repo job queue, fs watcher, self-update; bundled by esbuild
 shared/     API types used by both sides (shared/src/index.ts)
 tools/      release/ (build, sign, test releases), win/ (screenshot/click the running app, stop it)
@@ -85,7 +87,7 @@ npm run dev        # frontend build --watch + backend tsx watch + neu run (exten
 npm run build      # shared, backend (tsc + esbuild bundle → app/extensions/backend/main.js), frontend
 npm run dist       # build everything and neu build → app/dist/uni-git/  (Windows + macOS binaries + extensions/)
 npm run typecheck
-npm test           # vitest: backend parsers and updater, frontend formatters, shared helpers
+npm test           # vitest: backend parsers and updater, frontend formatters and model reader, shared helpers
 npm run smoke -w backend   # drives the built backend over HTTP/WS against a temp repository (needs npm run build -w backend)
 npm run release:test       # self-update end to end: real backend bundle, local release server, signed manifest
 npm run release:build -- --version 0.1.99   # a release folder (release/) without publishing it

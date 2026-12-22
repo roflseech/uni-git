@@ -1,9 +1,10 @@
-import type { FileChange, JobInfo, UiLayout } from "@uni-git/shared";
+import type { ConflictSide, FileChange, JobInfo, UiLayout } from "@uni-git/shared";
 import type { App } from "../app.js";
 import { cls, h, onRowDoubleClick, replaceChildren, setupSplitter, watchDoubleClicks } from "../dom.js";
-import { baseName, groupFiles } from "../format.js";
+import { baseName, groupFiles, longDate } from "../format.js";
 import type { FileSel, State } from "../state.js";
 import { renderDiff } from "./diff.js";
+import { MediaPane } from "./media.js";
 import { renderUnity } from "./unity.js";
 import { commitPrefix, INSTALL_COMMANDS, isUnityYamlPath, taskCodeFromBranch } from "@uni-git/shared";
 
@@ -23,6 +24,8 @@ export function unityToggle(app: App): HTMLElement {
 export class ChangesView {
   private readonly elFiles = h("div", { class: "col files-col" });
   private readonly elDiffHead = h("div", { class: "colhead" });
+  /** a conflicted file: which branch each side is, and its commits that changed the file */
+  private readonly elConflict = h("div", { class: "sides", hidden: true });
   private readonly elDiff = h("div", { class: "diffwrap" });
   private readonly subject = h("input", { class: "field", placeholder: "Commit subject" });
   private readonly desc = h("textarea", { class: "field desc", placeholder: "Description" });
@@ -41,8 +44,10 @@ export class ChangesView {
   private readonly elForm: HTMLElement;
   private readonly elRoot: HTMLElement;
   private readonly applySplit: (saved: number | undefined) => void;
+  private readonly media: MediaPane;
 
   constructor(private readonly app: App) {
+    this.media = new MediaPane(app);
     this.amend.addEventListener("change", () => void this.onAmend());
     this.btnCommit.addEventListener("click", () => this.commit(false));
     this.btnCommitPush.addEventListener("click", () => this.commit(true));
@@ -72,7 +77,7 @@ export class ChangesView {
       ),
     );
     const split = h("div", { class: "splitter", title: "Drag to resize, double-click to reset" });
-    this.elRoot = h("div", { class: "main-grid" }, this.elFiles, split, h("div", { class: "col" }, this.elDiffHead, this.elDiff, this.elForm));
+    this.elRoot = h("div", { class: "main-grid" }, this.elFiles, split, h("div", { class: "col" }, this.elDiffHead, this.elConflict, this.elDiff, this.elForm));
     this.applySplit = setupSplitter(split, this.elFiles, this.elRoot, { name: "--left-w", min: 15, max: 80, percent: true, onChange: (changesSplit) => app.saveLayout({ changesSplit }) });
     watchDoubleClicks(this.elFiles);
   }
@@ -139,10 +144,11 @@ export class ChangesView {
     if (any("status", "collapsedDirs", "repoId", "boot") || jobsChanged) this.renderFiles();
     else if (changed.has("selectedFile") || changed.has("selectedFiles")) this.markSelected();
     if (any("selectedFile", "unityPreview") || jobsChanged) this.renderDiffHead();
+    if (any("conflict")) this.renderConflict();
     const sel = s.selectedFile;
     const unity = this.app.unityShown(sel?.path);
     const bodyKey = `${sel?.area}:${sel?.kind}:${unity ? `unity:${sel?.path}` : s.diffLoading && !s.diff}`;
-    const bodyInputs: (keyof State)[] = unity ? ["unity", "unityLoading", "unityChoices"] : ["diff"];
+    const bodyInputs: (keyof State)[] = unity ? ["unity", "unityLoading", "unityChoices"] : ["diff", "media"];
     if (any(...bodyInputs) || jobsChanged || bodyKey !== this.shownBodyKey) this.renderDiffBody(bodyKey);
     if (any("status", "jobs", "repoId", "amend", "boot")) this.updateButtons();
     if (changed.has("status")) void this.prefillMergeMessage();
@@ -397,6 +403,28 @@ export class ChangesView {
     );
   }
 
+  private renderConflict(): void {
+    const c = this.app.state.conflict;
+    this.elConflict.hidden = !c;
+    if (!c) return;
+    const side = (title: string, s: ConflictSide) =>
+      h(
+        "div",
+        { class: "side" },
+        h("div", { class: "who" }, h("b", null, title), h("span", { class: "ref", title: s.name }, s.name)),
+        s.commits.map((k) =>
+          h(
+            "div",
+            { class: "by", title: `${k.subject}${k.body ? `\n\n${k.body}` : ""}\n\n${k.shortSha} · ${k.author} · ${longDate(k.date)}` },
+            h("span", { class: "t" }, k.subject),
+            h("span", { class: "muted" }, k.author),
+          ),
+        ),
+        s.hasMore ? h("div", { class: "muted" }, "… and earlier commits") : null,
+      );
+    replaceChildren(this.elConflict, side("Ours", c.ours), side("Theirs", c.theirs));
+  }
+
   /** The diff itself can be thousands of highlighted lines: rebuilt when the diff changes, not on every click in the file list. */
   private renderDiffBody(key: string): void {
     const app = this.app;
@@ -405,6 +433,12 @@ export class ChangesView {
     const busy = app.isBusy();
     const sameBody = this.shownBodyKey === key;
     this.shownBodyKey = key;
+    if (app.mediaShown(sel?.path, s.diff)) {
+      const el = this.media.show(s.media, sel?.area === "conflict");
+      if (this.elDiff.firstChild !== el) replaceChildren(this.elDiff, el);
+      return;
+    }
+    this.media.clear();
     if (app.unityShown(sel?.path)) {
       // picking a resolution re-renders the preview: it keeps its scroll position
       const top = sameBody ? this.elDiff.scrollTop : 0;

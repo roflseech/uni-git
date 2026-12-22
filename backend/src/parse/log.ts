@@ -94,3 +94,16 @@ export function parseSubmodules(raw: string): string[] {
     .map((l) => l.split(/\s+/).slice(1).join(" "))
     .filter(Boolean);
 }
+
+/**
+ * Name of the merged branch from the first line of MERGE_MSG ("Merge branch 'x' into y", "Merge remote-tracking branch
+ * 'origin/x'", "Merge branch 'x' of <url>") and the refs that point at the merged commit. The message of a pull says
+ * just "x", while the ref is origin/x; without a usable message any ref of that commit will do.
+ */
+export function mergedName(message: string, refsAtMergeHead: string[]): string | null {
+  const m = /^Merge (?:remote-tracking )?(?:branch|tag|commit) '([^']+)'( of )?/.exec(message);
+  const name = m?.[1];
+  if (!name) return refsAtMergeHead[0] ?? null;
+  const remote = refsAtMergeHead.find((r) => r.endsWith(`/${name}`));
+  return m[2] ? (remote ?? name) : name;
+}

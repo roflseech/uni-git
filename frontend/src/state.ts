@@ -21,6 +21,8 @@ import type {
   RepoStatus,
   UnityChoice,
   UnityPreview,
+  MediaPreview,
+  ConflictInfo,
   UpdateState,
 } from "@uni-git/shared";
 
@@ -150,6 +152,10 @@ export interface State {
   selectedFiles: FileSel[];
   diff: FileDiff | null;
   diffLoading: boolean;
+  /** versions of the selected image or model in Changes; null until loaded, and for any other file */
+  media: MediaPreview | null;
+  /** branches and commits behind the two sides of the selected conflicted file; null for any other file */
+  conflict: ConflictInfo | null;
   /** Unity scenes/prefabs show objects and properties instead of YAML (the "Preview" checkbox over the diff) */
   unityPreview: boolean;
   /** preview of the selected file in Changes; null until loaded */
@@ -159,6 +165,8 @@ export interface State {
   unityChoices: Record<string, UnityChoice>;
   /** preview of the selected file of a commit (Commits view) */
   detailUnity: UnityPreview | null;
+  /** the same as `media` for the selected file of a commit */
+  detailMedia: MediaPreview | null;
 
   commits: CommitInfo[];
   commitsHasMore: boolean;
@@ -219,11 +227,14 @@ export function initialState(): State {
     selectedFiles: [],
     diff: null,
     diffLoading: false,
+    media: null,
+    conflict: null,
     unityPreview: true,
     unity: null,
     unityLoading: false,
     unityChoices: {},
     detailUnity: null,
+    detailMedia: null,
     commits: [],
     commitsHasMore: false,
     commitsLoading: false,

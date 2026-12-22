@@ -23,6 +23,8 @@ export interface GitRunOptions {
   env?: Record<string, string>;
   /** Read-only commands: stop collecting stdout after this many bytes (the process is killed, `truncated` is set). */
   maxOutput?: number;
+  /** stdout is not text: it comes as `bytes`, and `stdout` stays empty. */
+  binary?: boolean;
 }
 
 /**
@@ -68,6 +70,8 @@ export interface GitResult {
   code: number;
   stdout: string;
   stderr: string;
+  /** raw stdout of a `binary` run */
+  bytes?: Buffer;
   /** stdout was cut at maxOutput */
   truncated: boolean;
 }
@@ -180,9 +184,10 @@ export function git(args: string[], opts: GitRunOptions): Promise<GitResult> {
       opts.signal?.removeEventListener("abort", onAbort);
       const result: GitResult = {
         code: code ?? -1,
-        stdout: Buffer.concat(out).toString("utf8"),
+        stdout: opts.binary ? "" : Buffer.concat(out).toString("utf8"),
         stderr: Buffer.concat(err).toString("utf8"),
         truncated,
+        ...(opts.binary ? { bytes: Buffer.concat(out) } : {}),
       };
       if (killed) {
         reject(new Error("cancelled"));

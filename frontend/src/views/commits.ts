@@ -3,6 +3,7 @@ import { cls, h, replaceChildren, setupSplitter } from "../dom.js";
 import { longDate, parseDecorations, shortDate } from "../format.js";
 import type { State } from "../state.js";
 import { renderDiff } from "./diff.js";
+import { MediaPane } from "./media.js";
 import { unityToggle } from "./changes.js";
 import { renderUnity } from "./unity.js";
 import { findTaskCodes, isUnityYamlPath, taskLink, type UiLayout } from "@uni-git/shared";
@@ -58,12 +59,14 @@ export class CommitsView {
   private readonly elRoot: HTMLElement;
   private readonly applySplit: (saved: number | undefined) => void;
   private readonly applyFilesSplit: (saved: number | undefined) => void;
+  private readonly media: MediaPane;
   private filterTimer: number | null = null;
   /** commit rows by sha, to move the selection highlight without rebuilding the list */
   private readonly rows = new Map<string, HTMLElement>();
   private readonly fileRows = new Map<string, HTMLElement>();
 
   constructor(private readonly app: App) {
+    this.media = new MediaPane(app);
     const schedule = () => {
       if (this.filterTimer !== null) window.clearTimeout(this.filterTimer);
       this.filterTimer = window.setTimeout(() => {
@@ -105,8 +108,8 @@ export class CommitsView {
     if (any("details")) this.renderFiles();
     else if (any("detailFile")) this.markFile();
     if (any("detailFile", "unityPreview")) this.renderDiffHead();
-    if (any("detailDiff", "detailUnity", "unityPreview") || (changed.has("detailFile") && (!this.app.state.detailDiff || this.app.unityShown(this.app.state.detailFile)))) this.renderDiff();
-    if (any("details", "detailFile", "detailDiff", "selectedSha")) this.markLoading();
+    if (any("detailDiff", "detailUnity", "detailMedia", "unityPreview") || (changed.has("detailFile") && (!this.app.state.detailDiff || this.app.unityShown(this.app.state.detailFile)))) this.renderDiff();
+    if (any("details", "detailFile", "detailDiff", "detailMedia", "selectedSha")) this.markLoading();
     if (force) {
       this.text.value = this.app.state.commitFilter.text;
       this.author.value = this.app.state.commitFilter.author;
@@ -311,6 +314,12 @@ export class CommitsView {
   private renderDiff(): void {
     const app = this.app;
     const s = app.state;
+    if (app.mediaShown(s.detailFile, s.detailDiff)) {
+      const el = this.media.show(s.detailMedia, false);
+      if (this.elDiff.firstChild !== el) replaceChildren(this.elDiff, el);
+      return;
+    }
+    this.media.clear();
     if (app.unityShown(s.detailFile)) {
       const u = s.detailUnity?.path === s.detailFile ? s.detailUnity : null;
       replaceChildren(this.elDiff, renderUnity(app, u, !u, {}, { resolvable: false, busy: false }));

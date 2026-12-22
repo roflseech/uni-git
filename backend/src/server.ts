@@ -263,7 +263,12 @@ export class Backend {
     try {
       const body = req.method === "POST" ? await readJson(req) : {};
       const result = await (handler as (b: unknown) => Promise<unknown>)(body);
-      this.json(res, 200, result ?? {});
+      if (Buffer.isBuffer(result)) {
+        res.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Length": result.length });
+        res.end(result);
+      } else {
+        this.json(res, 200, result ?? {});
+      }
     } catch (e) {
       if (e instanceof HttpError) {
         this.json(res, e.status, { error: e.message, ...(e.code ? { code: e.code } : {}) });
@@ -449,8 +454,12 @@ export class Backend {
         });
         return { job: this.repo(repoId).mergeScenario(this.opts.dataDir, mode, stash) };
       },
+      "/repo/conflict/info": ({ repoId, path }) => this.repo(repoId).conflictInfo(requireFilePaths([path])[0]!),
       "/repo/conflict/resolve": ({ repoId, paths, take }) => ({ job: this.repo(repoId).resolveConflict(requireFilePaths(paths), take) }),
       "/repo/unity/preview": ({ repoId, path, area, kind, sha }) => this.repo(repoId).unityPreview(requireFilePaths([path])[0]!, area, kind, optionalArg(sha, "commit") || undefined),
+      "/repo/media": ({ repoId, path, oldPath, area, sha }) =>
+        this.repo(repoId).media(requireFilePaths([path])[0]!, area, optionalArg(sha, "commit") || undefined, oldPath ? requireFilePaths([oldPath])[0]! : undefined),
+      "/repo/media/bytes": ({ repoId, path, id }) => this.repo(repoId).mediaBytes(requireFilePaths([path])[0]!, String(id)),
       "/repo/unity/resolve": ({ repoId, path, choices }) => ({ job: this.repo(repoId).unityResolve(requireFilePaths([path])[0]!, choices ?? {}) }),
       "/repo/unity/yamlmerge": ({ repoId, paths }) => ({ job: this.repo(repoId).unityYamlMerge(requireFilePaths(paths)) }),
       "/repo/operation/abort": ({ repoId }) => ({ job: this.repo(repoId).abortOperation() }),

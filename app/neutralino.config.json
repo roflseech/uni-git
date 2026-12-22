@@ -49,6 +49,7 @@
     "clientLibrary": "/client/neutralino.js",
     "binaryVersion": "6.9.0",
     "clientVersion": "6.9.0",
+    "resourcesExclude": ".*.map$",
     "extensionsExclude": ".*.map$"
   },
   "enableExtensions": true,
