@@ -7,7 +7,7 @@ import { applyTheme, hunkPatch, shareableUrl } from "./format.js";
 import { BUILT_IN_PRESETS, buildBranchName, isUnityYamlPath, mediaKindOf, sameTemplate, taskCodeFromBranch, type TaskTemplate } from "@uni-git/shared";
 import { ApiClient } from "./api.js";
 import { h, replaceChildren, setupSplitter, watchDoubleClicks } from "./dom.js";
-import { findSession, hasShell } from "./session.js";
+import { findSession, hasShell, restartShell } from "./session.js";
 import { Store } from "./store.js";
 import { setUiLogSink, uiLog } from "./uilog.js";
 import { initialState, isActive, repoBusy, type BranchSel, type Dialog, type FileSel, type State, type View } from "./state.js";
@@ -1956,7 +1956,7 @@ export class App {
       for (let i = 0; i < 20 && (await api.alive()); i++) await new Promise((r) => window.setTimeout(r, 50));
     }
     await Neutralino.window.hide().catch(() => {});
-    await Neutralino.app.restartProcess();
+    await restartShell();
   }
 
   async checkForUpdates(): Promise<void> {

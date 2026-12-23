@@ -91,8 +91,11 @@ install_app() {
     mv -f "$target.download" "$target"
     say "  $path"
   done <"$tmp/files.tsv"
-  # Apple Silicon runs only signed native code; a local ad-hoc signature is enough for a file without quarantine flag
-  codesign --force --sign - "$app/uni-git-$platform" >/dev/null 2>&1 || true
+  # Apple Silicon runs only signed native code; a local ad-hoc signature is enough for a file without quarantine flag.
+  # A signed binary stays as it is: signing changes its checksum, and the updater would "repair" it at every start.
+  if [ "$platform" = mac_arm64 ] && ! codesign --verify "$app/uni-git-$platform" >/dev/null 2>&1; then
+    codesign --force --sign - "$app/uni-git-$platform" >/dev/null 2>&1 || true
+  fi
 
   # ~/Applications/uni-git.app: a launcher only, the app itself stays outside the bundle so that it can update itself
   mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"

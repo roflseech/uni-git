@@ -11,7 +11,9 @@ Nothing in `resources/` or `extensions/backend/main.js` is edited by hand.
 
 - `exitProcessOnClose` is off on purpose: the frontend hides the window first and then calls `app.exit()`,
   otherwise WebView2 teardown keeps the window on screen for ~300 ms.
-- Window size is in physical pixels; the frontend rescales it by `devicePixelRatio` on start.
+- Window size is in physical pixels on Windows only: there the frontend rescales it by `devicePixelRatio` on start. On
+  macOS (and GTK) it is in logical units; scaling it made a 2360 pt window on a 1470 pt Retina screen. The shell restores
+  the last size (`.tmp/window_state.config.json`), so a window larger than the screen is brought back to the default.
 
 ## Backend as an extension
 
@@ -75,3 +77,9 @@ an extension, so the page does it (`frontend/src/api.ts`, `frontend/src/session.
   is fine because the shell keeps `resources.neu` in memory and a running exe can be renamed on Windows.
 - A restart for an update must stop the backend before `Neutralino.app.restartProcess()`: the new shell's backend exits at
   once while an old one still answers on `data/session.json`.
+- macOS: `Neutralino.app.restartProcess()` starts the new shell as a child of the old one, and when an app opened from its
+  bundle exits, macOS terminates everything it started (`loginwindow`: "still had subordinate processes … terminating its
+  subordinates"), about a second later: the new backend gets SIGTERM and WebKit reloads the page, which has lost its
+  one-time token and shows `NE_CL_IVCTOKN`. So `restartShell()` (`frontend/src/session.ts`) runs `open -n` on the bundle.
+- The mac_arm64 binary is already signed ad hoc by the linker. Do not sign it again after download: that changes its
+  checksum, and the updater then "repairs" it and asks for a restart at every start.
