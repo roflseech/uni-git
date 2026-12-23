@@ -1,4 +1,4 @@
-import type { BranchRef, CommitInfo, RepoRefs, StashInfo, TagRef } from "@uni-git/shared";
+import type { BranchRef, CommitInfo, RemoteUrl, RepoRefs, StashInfo, TagRef } from "@uni-git/shared";
 
 /** Format string for `git log`; records end with \x1e, fields are separated by \0. */
 export const LOG_FORMAT = "%H%x00%P%x00%an%x00%ae%x00%at%x00%s%x00%b%x00%D%x1e";
@@ -27,6 +27,20 @@ export function parseLog(raw: string): CommitInfo[] {
     });
   }
   return commits;
+}
+
+/** `git remote -v`: the fetch URL of every remote. URLs may contain spaces (local paths); partial clones add "[blob:none]". */
+export function parseRemotes(raw: string): RemoteUrl[] {
+  const out = new Map<string, string>();
+  for (const line of raw.split(/\r?\n/)) {
+    const tab = line.indexOf("\t");
+    if (tab <= 0) continue;
+    const name = line.slice(0, tab);
+    const url = /^(.*) \(fetch\)(?: \[[^\]]*\])?$/.exec(line.slice(tab + 1))?.[1];
+    if (url !== undefined) out.set(name, url.trim());
+    else if (!out.has(name)) out.set(name, "");
+  }
+  return [...out].map(([name, url]) => ({ name, url }));
 }
 
 /**

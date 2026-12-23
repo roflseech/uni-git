@@ -83,7 +83,7 @@ export function renderToolbar(app: App): HTMLElement[] {
             caret: true,
             disabled: !hasRepo,
             menu: "open",
-            title: `Open the repository or its group folder in ${app.editorName} or ${app.fileManagerName}`,
+            title: `Open the repository or its group folder in ${app.editorName} or ${app.fileManagerName}, copy the remote link`,
             onclick: () => app.store.set({ openMenu: s.openMenu === "open" ? null : "open", contextMenu: null }),
           }),
           h(

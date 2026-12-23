@@ -151,13 +151,14 @@ export function renderTree(app: App): HTMLElement {
     const row = foldRow(`remote:${r}`, r, list.length, open);
     row.addEventListener("contextmenu", (e) => {
       e.preventDefault();
+      const remote = app.remoteUrls.find((x) => x.name === r);
       app.store.set({
         contextMenu: {
           x: e.clientX,
           y: e.clientY,
           items: [
             { label: "Fetch", onClick: () => app.fetch() },
-            { label: "Copy URL", onClick: () => void app.copyRemoteUrl(r) },
+            ...(remote ? [{ label: "Copy remote link", onClick: () => app.copyRemoteLink(remote) }] : []),
             { label: "Add remote…", onClick: () => app.openRemoteAdd() },
             { label: `Remove remote ${r}…`, danger: true, onClick: () => app.remoteRemove(r) },
           ],

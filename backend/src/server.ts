@@ -478,7 +478,7 @@ export class Backend {
         job: this.repo(repoId).remoteAdd(requireArg(name, "remote name"), requireArg(url, "remote URL")),
       }),
       "/repo/remote/remove": ({ repoId, name }) => ({ job: this.repo(repoId).remoteRemove(requireArg(name, "remote name")) }),
-      "/repo/remote/url": async ({ repoId, name }) => ({ url: await this.repo(repoId).remoteUrl(requireArg(name, "remote name")) }),
+      "/repo/remotes": async ({ repoId }) => ({ remotes: await this.repo(repoId).remotes() }),
       "/repo/submodule/update": ({ repoId }) => ({ job: this.repo(repoId).submoduleUpdate() }),
       "/repo/merge-message": async ({ repoId }) => ({ message: await this.repo(repoId).mergeMessage() }),
       "/repo/last-message": async ({ repoId }) => ({ message: await this.repo(repoId).lastMessage() }),

@@ -2,8 +2,8 @@
  * Application: state, backend calls, event handling and the top-level layout.
  * Views live in ./views and rebuild their container when their slice of state changes.
  */
-import type { AppConfig, AskpassRequest, CommitInfo, FileDiff, FileRef, JobInfo, RepoEntry, RepoRefs, RepoStatus, ServerEvent, Theme, UiLayout, UnityChoice, UnityPreview } from "@uni-git/shared";
-import { applyTheme, hunkPatch } from "./format.js";
+import type { AppConfig, AskpassRequest, CommitInfo, FileDiff, FileRef, JobInfo, RemoteUrl, RepoEntry, RepoRefs, RepoStatus, ServerEvent, Theme, UiLayout, UnityChoice, UnityPreview } from "@uni-git/shared";
+import { applyTheme, hunkPatch, shareableUrl } from "./format.js";
 import { BUILT_IN_PRESETS, buildBranchName, isUnityYamlPath, mediaKindOf, sameTemplate, taskCodeFromBranch, type TaskTemplate } from "@uni-git/shared";
 import { ApiClient } from "./api.js";
 import { h, replaceChildren, setupSplitter, watchDoubleClicks } from "./dom.js";
@@ -160,7 +160,9 @@ export class App {
     document.addEventListener("keydown", (e) => this.onKey(e));
     document.addEventListener("mousedown", (e) => {
       const t = e.target as HTMLElement;
-      if (this.store.state.openMenu && !t.closest(".menu") && !t.closest("[data-menu-button]")) this.store.set({ openMenu: null, menuHover: null });
+      // a context menu opened over the Repositories list keeps it open: closing it here would rebuild the overlay between
+      // the press and the release, and the click on the item would be lost
+      if (this.store.state.openMenu && !t.closest(".menu, .ctxmenu") && !t.closest("[data-menu-button]")) this.store.set({ openMenu: null, menuHover: null });
       if (this.store.state.contextMenu && !t.closest(".ctxmenu")) this.store.set({ contextMenu: null });
     });
     document.addEventListener("contextmenu", (e) => {
@@ -877,15 +879,30 @@ export class App {
     });
   }
 
-  async copyRemoteUrl(name: string): Promise<void> {
-    if (!this.api || !this.state.repoId) return;
+  /** Remotes of the open repository that have a URL. */
+  get remoteUrls(): RemoteUrl[] {
+    const refs = this.state.refs;
+    return (refs?.remotes ?? []).flatMap((name) => (refs?.remoteUrls?.[name] ? [{ name, url: refs.remoteUrls[name] }] : []));
+  }
+
+  /** Remotes of any repository in the list; none if it cannot be read (folder gone, backend restarting). */
+  async loadRemotes(repoId: string): Promise<RemoteUrl[]> {
+    if (repoId === this.state.repoId && this.state.refs?.remoteUrls) return this.remoteUrls;
     try {
-      const { url } = await this.api.call("/repo/remote/url", { repoId: this.state.repoId, name });
-      await navigator.clipboard?.writeText(url);
-      this.toast(`Copied ${url}`, "info");
-    } catch (e) {
-      this.toast((e as Error).message, "error");
+      return ((await this.api?.call("/repo/remotes", { repoId }))?.remotes ?? []).filter((r) => r.url);
+    } catch {
+      return [];
     }
+  }
+
+  /** The URL is known before the click: WebKit (macOS) refuses a clipboard write that waits for a request first. */
+  copyRemoteLink(remote: RemoteUrl): void {
+    this.store.set({ openMenu: null });
+    const link = shareableUrl(remote.url);
+    void navigator.clipboard
+      ?.writeText(link)
+      .then(() => this.toast(`Copied ${link}`, "info"))
+      .catch((e: Error) => this.toast(e.message, "error"));
   }
 
   submoduleUpdate(): void {

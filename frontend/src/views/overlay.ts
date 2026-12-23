@@ -2,7 +2,7 @@ import type { AccountInfo, Group, RepoAuthView, RepoEntry, SshKeyInfo, TaskTempl
 import { BUILT_IN_PRESETS, buildBranchName, commitPrefix, mergePlan, planCommands, taskLink } from "@uni-git/shared";
 import type { App } from "../app.js";
 import { cls, h, type Child } from "../dom.js";
-import { repoNameFromUrl } from "../format.js";
+import { copyLinkLabel, repoNameFromUrl, shareableUrl } from "../format.js";
 import { updateStatusText } from "./updatebar.js";
 
 /** Kind of the dialog rendered last time: inputs are focused only when a dialog has just opened, not on every keystroke re-render. */
@@ -111,16 +111,18 @@ function reposMenu(app: App): HTMLElement {
 
 function repoContext(app: App, r: RepoEntry, e: MouseEvent): void {
   e.preventDefault();
-  app.store.set({
-    contextMenu: {
-      x: e.clientX,
-      y: e.clientY,
-      items: [
-        { label: `Open in ${app.editorName}`, onClick: () => app.openInEditor(r.path) },
-        { label: `Open in ${app.fileManagerName}`, onClick: () => app.openInFileManager(r.path) },
-        { label: "Remove from list", danger: true, onClick: () => app.removeRepo(r) },
-      ],
-    },
+  const open = [
+    { label: `Open in ${app.editorName}`, onClick: () => app.openInEditor(r.path) },
+    { label: `Open in ${app.fileManagerName}`, onClick: () => app.openInFileManager(r.path) },
+  ];
+  const remove = { label: "Remove from list", danger: true, onClick: () => app.removeRepo(r) };
+  const menu = { x: e.clientX, y: e.clientY, items: [...open, remove] };
+  app.store.set({ contextMenu: menu });
+  // the menu does not wait for git: the links join it when the remotes are known, if it is still the open one
+  void app.loadRemotes(r.id).then((remotes) => {
+    if (!remotes.length || app.state.contextMenu !== menu) return;
+    const copy = remotes.map((x) => ({ label: copyLinkLabel(x.name, remotes.length), onClick: () => app.copyRemoteLink(x) }));
+    app.store.set({ contextMenu: { ...menu, items: [...open, ...copy, remove] } });
   });
 }
 
@@ -137,7 +139,7 @@ function groupContext(app: App, g: Group, e: MouseEvent): void {
 
 /**
  * Open ▼: what gets opened is a heading (kind, name, folder), the apps to open it in are the items under it.
- * A manual group has no folder, so it only says so.
+ * A manual group has no folder, so it only says so. The repository block also copies the link of each remote.
  */
 function openMenu(app: App): HTMLElement {
   const repo = app.repo;
@@ -148,10 +150,14 @@ function openMenu(app: App): HTMLElement {
     h("div", { class: "item app", onclick: () => app.openInEditor(path) }, h("span", { class: "lbl" }, "Open in ", h("b", null, app.editorName))),
     h("div", { class: "item app", onclick: () => app.openInFileManager(path) }, h("span", { class: "lbl" }, "Open in ", h("b", null, app.fileManagerName))),
   ];
+  const remotes = app.remoteUrls;
+  const links = remotes.map((r) =>
+    h("div", { class: "item app", title: shareableUrl(r.url), onclick: () => app.copyRemoteLink(r) }, h("span", { class: "lbl" }, copyLinkLabel(r.name, remotes.length))),
+  );
   return h(
     "div",
     { class: "menu narrow openwith", style: menuPlace("open", 320).style },
-    repo ? [target("Repository", repo.name, repo.path), ...apps(repo.path)] : h("div", { class: "item muted" }, h("span", { class: "lbl" }, "No repository selected")),
+    repo ? [target("Repository", repo.name, repo.path), ...apps(repo.path), ...links] : h("div", { class: "item muted" }, h("span", { class: "lbl" }, "No repository selected")),
     g ? h("div", { class: "sep" }) : null,
     g && g.kind === "folder" ? [target("Group folder", g.name, g.root), ...apps(g.root)] : null,
     g && g.kind !== "folder" ? [target("Group", g.name, null), h("div", { class: "item muted" }, h("span", { class: "lbl" }, "A manual group has no folder to open"))] : null,

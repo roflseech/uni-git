@@ -1,12 +1,29 @@
 import { describe, expect, it } from "vitest";
 import { parseNameStatus, parseStatus } from "./status.js";
 import { diffForNewFile, parseUnifiedDiff } from "./diff.js";
-import { mergedName, parseLog, parseRefs, parseStashes, parseSubmodules } from "./log.js";
+import { mergedName, parseLog, parseRefs, parseRemotes, parseStashes, parseSubmodules } from "./log.js";
 import { progressStep } from "../jobs.js";
 import { isRelevant } from "../watcher.js";
 import { classify } from "../askpass.js";
 
 const NUL = "\0";
+
+describe("parseRemotes (git remote -v)", () => {
+  it("takes the fetch URL, keeps spaces, ignores the partial clone filter", () => {
+    const raw = [
+      "origin\thttps://github.com/a/b.git (fetch) [blob:none]",
+      "origin\tgit@github.com:a/b.git (push)",
+      "disk\tD:/My Repos/b.git (fetch)",
+      "disk\tD:/My Repos/b.git (push)",
+      "",
+    ].join("\n");
+    expect(parseRemotes(raw)).toEqual([
+      { name: "origin", url: "https://github.com/a/b.git" },
+      { name: "disk", url: "D:/My Repos/b.git" },
+    ]);
+    expect(parseRemotes("")).toEqual([]);
+  });
+});
 
 describe("parseStatus (porcelain v2 -z)", () => {
   it("reads branch headers and entries", () => {

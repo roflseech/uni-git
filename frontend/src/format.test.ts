@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { FileChange } from "@uni-git/shared";
-import { groupByPrefix, groupFiles, parseDecorations, repoNameFromUrl } from "./format.js";
+import { groupByPrefix, groupFiles, parseDecorations, repoNameFromUrl, shareableUrl } from "./format.js";
 
 const ch = (path: string): FileChange => ({ path, kind: "M", area: "unstaged" });
 
@@ -45,5 +45,14 @@ describe("repoNameFromUrl", () => {
     expect(repoNameFromUrl("git@gitlab.example.net:clm/tools.git")).toBe("tools");
     expect(repoNameFromUrl("https://github.com/org/repo")).toBe("repo");
     expect(repoNameFromUrl("https://github.com/org/repo.git/")).toBe("repo");
+  });
+});
+
+describe("shareableUrl", () => {
+  it("drops credentials from http(s) URLs only", () => {
+    expect(shareableUrl("https://me:token@github.com/a/b.git")).toBe("https://github.com/a/b.git");
+    expect(shareableUrl("https://github.com/a/b@c.git")).toBe("https://github.com/a/b@c.git");
+    expect(shareableUrl("git@github.com:a/b.git")).toBe("git@github.com:a/b.git");
+    expect(shareableUrl("ssh://git@host:22/a/b.git")).toBe("ssh://git@host:22/a/b.git");
   });
 });

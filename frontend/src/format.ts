@@ -171,6 +171,16 @@ export function parseDecorations(refs: string[]): { head: boolean; names: { name
   return { head, names };
 }
 
+/** A remote URL to hand to somebody else: the user name, password or token of an http(s) URL is dropped. */
+export function shareableUrl(url: string): string {
+  return url.replace(/^(https?:\/\/)[^/]*@/i, "$1");
+}
+
+/** Menu label: "Copy remote link", with the remote's name when there are several. */
+export function copyLinkLabel(name: string, count: number): string {
+  return count > 1 ? `Copy remote link (${name})` : "Copy remote link";
+}
+
 export function repoNameFromUrl(url: string): string {
   const m = /([^/:]+?)(?:\.git)?\/?$/.exec(url.trim());
   return m?.[1] ?? "";

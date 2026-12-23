@@ -24,6 +24,7 @@ import type {
   TaskPreset,
   TaskTemplate,
   RemoteInfo,
+  RemoteUrl,
   MergeMode,
   CommitInfo,
   FileDiff,
@@ -40,7 +41,7 @@ import { MERGE_TITLES, isUnityYamlPath, mediaKindOf, mergePlan } from "@uni-git/
 import type { JobContext, JobManager, JobTarget } from "./jobs.js";
 import { LFS_POINTER_MAX, lfsObjectPath, parseLfsPointer, type LfsPointer } from "./lfs.js";
 import { diffForNewFile, looksBinary, parseUnifiedDiff } from "./parse/diff.js";
-import { LOG_FORMAT, REFS_FORMAT, mergedName, parseLog, parseRefs, parseStashes, parseSubmodules } from "./parse/log.js";
+import { LOG_FORMAT, REFS_FORMAT, mergedName, parseLog, parseRefs, parseRemotes, parseStashes, parseSubmodules } from "./parse/log.js";
 import { parseNameStatus, parseStatus } from "./parse/status.js";
 import { emitUnityYaml, parseUnityYaml, type UnityFile } from "./parse/unityYaml.js";
 import { UnityNames, diffUnity, mergeUnity } from "./parse/unityMerge.js";
@@ -190,9 +191,8 @@ export class RepoService {
     return (await gitOut(["rev-parse", ref], this.path)).trim();
   }
 
-  async remoteUrl(name: string): Promise<string> {
-    const r = await git(["remote", "get-url", name], { cwd: this.path, allowFailure: true });
-    return r.code === 0 ? r.stdout.trim() : "";
+  async remotes(): Promise<RemoteUrl[]> {
+    return parseRemotes((await git(["remote", "-v"], { cwd: this.path, allowFailure: true })).stdout);
   }
 
   private async operation(): Promise<RepoOperation> {
@@ -217,10 +217,10 @@ export class RepoService {
   }
 
   async refs(): Promise<RepoRefs> {
-    const [refsRaw, stashRaw, remotesRaw] = await Promise.all([
+    const [refsRaw, stashRaw, remotes] = await Promise.all([
       gitOut([`for-each-ref`, `--format=${REFS_FORMAT}`, "refs/heads", "refs/remotes", "refs/tags"], this.path),
       gitOut(["stash", "list", "--format=%gd%x00%s"], this.path).catch(() => ""),
-      gitOut(["remote"], this.path).catch(() => ""),
+      this.remotes(),
     ]);
     const base = parseRefs(refsRaw);
     let submodules: string[] = [];
@@ -234,7 +234,8 @@ export class RepoService {
     const refs: RepoRefs = {
       ...base,
       stashes: parseStashes(stashRaw),
-      remotes: remotesRaw.split(/\r?\n/).filter(Boolean),
+      remotes: remotes.map((r) => r.name),
+      remoteUrls: Object.fromEntries(remotes.map((r) => [r.name, r.url])),
       submodules,
     };
     this.writeCache("refs.json", refs);
@@ -1134,11 +1135,9 @@ export class RepoService {
   // ───────────── authentication profile of this repository (.git/config) ─────────────
 
   async authRemotes(): Promise<RemoteInfo[]> {
-    const r = await git(["remote", "-v"], { cwd: this.path, allowFailure: true });
     const out: RemoteInfo[] = [];
-    for (const line of r.stdout.split(/\r?\n/)) {
-      const [name, url, kind] = line.split(/\s+/);
-      if (!name || !url || kind !== "(fetch)") continue;
+    for (const { name, url } of await this.remotes()) {
+      if (!url) continue;
       const local = /^([A-Za-z]:[\\/]|[\\/]|\.{1,2}[\\/]|file:)/.test(url);
       const https = local ? null : /^https?:\/\/(?:[^@\/]+@)?([^\/:]+)/.exec(url);
       const ssh = local || https ? null : /^(?:ssh:\/\/)?(?:[\w.-]+@)?([\w.-]+)(?::|\/)/.exec(url);

@@ -227,6 +227,8 @@ export interface RepoRefs {
   branches: BranchRef[];
   remoteBranches: BranchRef[];
   remotes: string[];
+  /** Fetch URL per remote. Missing in a refs cache written by an older version. */
+  remoteUrls?: Record<string, string>;
   tags: TagRef[];
   stashes: StashInfo[];
   submodules: string[];
@@ -382,9 +384,12 @@ export interface SshKeyInfo {
   publicKey: string;
 }
 
-export interface RemoteInfo {
+export interface RemoteUrl {
   name: string;
   url: string;
+}
+
+export interface RemoteInfo extends RemoteUrl {
   protocol: "https" | "ssh" | "other";
   host: string;
 }
@@ -476,7 +481,8 @@ export interface Api {
   "/repo/tag/push": { req: { repoId: string; name: string }; res: { job: JobInfo } };
   "/repo/remote/add": { req: { repoId: string; name: string; url: string }; res: { job: JobInfo } };
   "/repo/remote/remove": { req: { repoId: string; name: string }; res: { job: JobInfo } };
-  "/repo/remote/url": { req: { repoId: string; name: string }; res: { url: string } };
+  /** Names and fetch URLs only: for repositories whose refs are not loaded. */
+  "/repo/remotes": { req: { repoId: string }; res: { remotes: RemoteUrl[] } };
   "/repo/submodule/update": { req: { repoId: string }; res: { job: JobInfo } };
   "/repo/merge-message": { req: { repoId: string }; res: { message: string } };
   "/repo/last-message": { req: { repoId: string }; res: { message: string } };

@@ -690,8 +690,8 @@ try {
   j = (await post("/repo/remote/add", { repoId, name: "mirror", url: bare })).job;
   j = await waitJob(j.id);
   check("remote add", j.state === "done" && (await post("/repo/refs", { repoId })).remotes.includes("mirror"), j.error);
-  const ru = await post("/repo/remote/url", { repoId, name: "mirror" });
-  check("remote url", ru.url === bare, ru.url);
+  const ru = (await post("/repo/remotes", { repoId })).remotes.find((r) => r.name === "mirror")?.url;
+  check("remote url", ru === bare && (await post("/repo/refs", { repoId })).remoteUrls.mirror === bare, ru);
   j = (await post("/repo/remote/remove", { repoId, name: "mirror" })).job;
   j = await waitJob(j.id);
   check("remote remove", j.state === "done" && !(await post("/repo/refs", { repoId })).remotes.includes("mirror"), j.error);
