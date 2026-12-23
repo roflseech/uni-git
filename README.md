@@ -2,7 +2,7 @@
 
 # uni-git
 
-An easy Git client for Windows and macOS that understands Unity projects. Starts fast, never freezes while git works, updates itself.
+An easy Git client for Windows and macOS that understands Unity projects. 
 
 ![Changes: stage files or single hunks, commit and push](docs/screenshots/changes.png)
 
